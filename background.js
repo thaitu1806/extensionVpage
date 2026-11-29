@@ -1181,10 +1181,20 @@ async function runFill(tabId, options = {}) {
     if (!extracted) throw new Error("Không phân tích được đơn. Kiểm tra các trường Người nhận, Số điện thoại, Địa chỉ và Sản phẩm.");
     extracted._source = "manual-test";
   } else {
-    blog("Thu thập chat, msgCount =", msgCount);
-    collected = await collectFromFrames(tabId, msgCount);
+    blog("Thu thập chat, msgCount =", msgCount, "(cấu hình msgCount dùng cho lên đơn; tgMsgCount là cấu hình riêng của quét Telegram)");
+    const collectStartedAt = Date.now();
+    let collectAttempt = 0;
+    while (Date.now() - collectStartedAt < 20000) {
+      collectAttempt++;
+      collected = await collectFromFrames(tabId, msgCount);
+      if (collected.messages.length || collected.orderConfirmation) break;
+      if (collectAttempt === 1 || collectAttempt % 3 === 0) {
+        blog(`Chat chưa render tin nhắn; thử đọc lại lần ${collectAttempt}, đã chờ ${Math.round((Date.now() - collectStartedAt) / 1000)} giây.`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
     if (!collected.messages.length && !collected.orderConfirmation) {
-      throw new Error("Không đọc được tin nhắn chat nào. Hãy mở màn hình có khung chat.");
+      throw new Error("Không đọc được tin nhắn chat nào sau 20 giây chờ. Vpage chưa render khung chat hoặc hội thoại chưa tải xong.");
     }
     // Chặn trước khi gọi AI hoặc mở/điền form.
     if (hasRecentStopPhrase(collected.messages, msgCount)) {
@@ -2986,14 +2996,63 @@ function buildOrderFingerprint(parsed) {
   return "orderfp:" + (hash >>> 0).toString(16).padStart(8, "0");
 }
 
+async function runAutoOrderForScanItem(item, cfg, reason = "sau khi gửi Telegram") {
+  if (item.kind !== "order" || !cfg.autoOrderOnNotify || !cfg.autoFillEnabled) return false;
+
+  const target = item.cid || item.legacyPhone || "";
+  if (!target) {
+    blog(`AutoOrder: không có CID/SĐT hợp lệ cho "${item.conversationName}"; không thể kích hoạt.`);
+    return false;
+  }
+
+  // Dedupe riêng cho thao tác tạo đơn, tách biệt với fingerprint chống gửi Telegram.
+  // Nếu trước đó chỉ gửi Telegram mà chưa chạy được AutoOrder, lần quét sau vẫn được phép thử.
+  const orderKey = `autoOrder:${target}:${item.fingerprintKey || item.kind}`;
+  const state = await chrome.storage.local.get({ autoOrderProcessed: {} });
+  const processed = state.autoOrderProcessed || {};
+  if (processed[orderKey] && Date.now() - processed[orderKey] <= 30 * 86400000) {
+    blog(`AutoOrder: đã xử lý thành công trước đó cho "${item.conversationName}", bỏ qua tạo trùng.`);
+    return true;
+  }
+
+  try {
+    let autoResult;
+    if (item.cid && /^\\d+_\\d+$/.test(String(item.cid))) {
+      blog(`Tuần tự AutoOrder ${reason}: kích hoạt theo CID ${item.cid}.`);
+      autoResult = await fillOrderByCID(String(item.cid));
+    } else if (item.legacyPhone) {
+      blog(`Tuần tự AutoOrder V1 ${reason}: kích hoạt theo SĐT ${item.legacyPhone}.`);
+      autoResult = await fillOrderByPhone(item.legacyPhone);
+    } else {
+      blog(`AutoOrder: CID V2 không hợp lệ cho "${item.conversationName}"; không fallback sang SĐT.`);
+      return false;
+    }
+
+    blog(`Tuần tự AutoOrder: kết quả "${item.conversationName}": ${JSON.stringify(autoResult).slice(0, 500)}`);
+    if (autoResult?.filled === true || autoResult?.submitted === true) {
+      processed[orderKey] = Date.now();
+      await chrome.storage.local.set({ autoOrderProcessed: processed });
+      blog(`AutoOrder: đã ghi nhận xử lý thành công cho "${item.conversationName}".`);
+      return true;
+    }
+
+    blog(`AutoOrder: chưa điền được đơn cho "${item.conversationName}"; không đánh dấu hoàn tất để lượt quét sau thử lại.`);
+    return false;
+  } catch (e) {
+    blog(`Tuần tự AutoOrder: kích hoạt lên đơn lỗi cho "${item.conversationName}": ${e?.message || e}; lượt quét sau sẽ thử lại.`);
+    return false;
+  }
+}
+
 async function processScanNotification(item, cfg, notified) {
   const now = Date.now();
   const ttl = 86400000;
-  // Không chặn theo khóa hội thoại 24 giờ: mỗi lần quét đủ điều kiện đều được gửi.
-  // Riêng fingerprint vẫn giữ để tránh gửi lặp cùng một nội dung đơn ở các box khác nhau.
+  // Chống trùng Telegram không được chặn luồng AutoOrder: có thể lần trước đã gửi
+  // thông báo nhưng AutoOrder chưa bật hoặc chưa chạy thành công.
   if (item.fingerprintKey && notified[item.fingerprintKey] && now - notified[item.fingerprintKey] <= ttl) {
     await chrome.storage.local.set({ tgNotified: notified });
-    blog(`Chống trùng đơn: bỏ qua "${item.conversationName}" vì nội dung đơn trùng fingerprint "${item.fingerprintKey}" đã được thông báo lúc ${new Date(notified[item.fingerprintKey]).toLocaleString("vi-VN")}.`);
+    blog(`Chống trùng đơn: bỏ qua gửi Telegram cho "${item.conversationName}" vì fingerprint "${item.fingerprintKey}" đã được thông báo lúc ${new Date(notified[item.fingerprintKey]).toLocaleString("vi-VN")}.`);
+    await runAutoOrderForScanItem(item, cfg, "dù fingerprint Telegram đã trùng");
     return true;
   }
 
@@ -3008,27 +3067,7 @@ async function processScanNotification(item, cfg, notified) {
   blog(`Tuần tự: đã gửi Telegram loại=${item.kind} cho "${item.conversationName}".`);
 
   // Hoàn tất tự lên đơn của box hiện tại trước khi chuyển sang box kế tiếp.
-  // V2 dùng CID composite để mở đúng hội thoại; không dùng SĐT làm khóa tìm box.
-  if (item.kind === "order" && cfg.autoOrderOnNotify && cfg.autoFillEnabled) {
-    try {
-      if (item.cid && /^\d+_\d+$/.test(String(item.cid))) {
-        blog(`Tuần tự AutoOrder: kích hoạt theo CID ${item.cid} trước khi chuyển box.`);
-        const autoResult = await fillOrderByCID(String(item.cid));
-        blog(`Tuần tự AutoOrder: kết quả CID ${item.cid}: ${JSON.stringify(autoResult).slice(0, 300)}`);
-      } else if (item.legacyPhone) {
-        // Giữ tương thích V1; riêng V2 không được fallback sang SĐT.
-        blog(`Tuần tự AutoOrder V1: bắt đầu theo SĐT ${item.legacyPhone}.`);
-        const autoResult = await fillOrderByPhone(item.legacyPhone);
-        blog(`Tuần tự AutoOrder V1: kết quả ${item.legacyPhone}: ${JSON.stringify(autoResult).slice(0, 300)}`);
-      } else {
-        blog(`Tuần tự AutoOrder: không có CID composite hợp lệ cho "${item.conversationName}"; không fallback sang SĐT để tránh mở nhầm box.`);
-      }
-    } catch (e) {
-      blog(`Tuần tự AutoOrder: kích hoạt lên đơn lỗi cho "${item.conversationName}": ${e?.message || e}`);
-    }
-  } else if (item.kind === "order" && cfg.autoOrderOnNotify && !cfg.autoFillEnabled) {
-    blog("AutoOrderOnNotify đang bật nhưng autoFillEnabled đang tắt; bỏ qua tự lên đơn.");
-  }
+  await runAutoOrderForScanItem(item, cfg, "sau khi gửi Telegram");
 
   await new Promise((r) => setTimeout(r, 400));
   return true;
