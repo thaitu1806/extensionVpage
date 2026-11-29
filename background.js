@@ -3017,7 +3017,7 @@ async function runAutoOrderForScanItem(item, cfg, reason = "sau khi gửi Telegr
 
   try {
     let autoResult;
-    if (item.cid && /^\\d+_\\d+$/.test(String(item.cid))) {
+    if (item.cid && /^\d+_\d+$/.test(String(item.cid))) {
       blog(`Tuần tự AutoOrder ${reason}: kích hoạt theo CID ${item.cid}.`);
       autoResult = await fillOrderByCID(String(item.cid));
     } else if (item.legacyPhone) {
