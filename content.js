@@ -535,7 +535,7 @@ async function fillForm(data) {
       }
     }
   }
-  if (!data.preserveCustomerFields && data.phone)
+  if (!data.preserveCustomerFields && data.phone) {
     const el = findByPlaceholder("Điện thoại", "Số điện thoại", "SĐT");
     log("Tìm ô 'Điện thoại':", el ? "OK" : "KHÔNG THẤY");
     if (el) {
