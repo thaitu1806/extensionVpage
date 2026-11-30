@@ -510,9 +510,6 @@ async function fillForm(data) {
 
   if (data.preserveCustomerFields) {
     log('-> GIỮ nguyên SĐT và địa chỉ hồ sơ vì template ghi SĐT: cũ và Địa chỉ: cũ.');
-  } else {
-    if (data.preservePhone) log('-> GIỮ SĐT đang được Nhanh.vn nạp vì template ghi Số điện thoại: cũ.');
-    if (data.preserveAddress) log('-> GIỮ địa chỉ đang được Nhanh.vn nạp vì template ghi Địa chỉ: cũ.');
   }
   if (!data.preserveCustomerFields && data.name) {
     const el = findByPlaceholder("Tên");
@@ -538,7 +535,7 @@ async function fillForm(data) {
       }
     }
   }
-  if (!data.preserveCustomerFields && !data.preservePhone && data.phone)
+  if (!data.preserveCustomerFields && data.phone)
     const el = findByPlaceholder("Điện thoại", "Số điện thoại", "SĐT");
     log("Tìm ô 'Điện thoại':", el ? "OK" : "KHÔNG THẤY");
     if (el) {
@@ -556,12 +553,12 @@ async function fillForm(data) {
   }
   // "Địa chỉ: cũ" nghĩa là giữ nguyên địa chỉ hồ sơ; nếu placeholder còn mặc định,
   // thử đổi 3 cấp/2 cấp để Nhanh.vn nạp lại đúng cấu trúc đã lưu.
-  if (data.preserveAddress || data.preserveCustomerFields) {
+  if (data.preserveCustomerFields) {
     await reloadPreservedCustomerAddress();
   }
 
   // Chỉ tra cứu/chọn lại địa giới khi khác dữ liệu đang có.
-  if (!data.preserveCustomerFields && !data.preserveAddress && (data.addressRegion || data.addressRegion2 || data.address)) {
+  if (!data.preserveCustomerFields && (data.addressRegion || data.addressRegion2 || data.address)) {
     const regionInput = findAddressRegionInput();
     const currentRegion = getRegionDisplayText(regionInput);
     if (data.addressRegion && sameRegionSelection(currentRegion, data.addressRegion)) {
@@ -669,7 +666,7 @@ async function fillForm(data) {
   }
 
   // Chỉ cập nhật địa chỉ chi tiết khi nội dung thực sự khác.
-  if (!data.preserveCustomerFields && !data.preserveAddress && data.address) {
+  if (!data.preserveCustomerFields && data.address) {
     const el = findAddressDetailInput();
     log("Tìm ô 'Địa chỉ chi tiết':", el ? "OK" : "KHÔNG THẤY");
     if (el) {
