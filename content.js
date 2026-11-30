@@ -509,7 +509,10 @@ async function fillForm(data) {
   const done = [];
 
   if (data.preserveCustomerFields) {
-    log('-> GIỮ nguyên tên, SĐT và toàn bộ địa chỉ đang được Nhanh.vn nạp vì template ghi SĐT: cũ và Địa chỉ: cũ.');
+    log('-> GIỮ nguyên SĐT và địa chỉ hồ sơ vì template ghi SĐT: cũ và Địa chỉ: cũ.');
+  } else {
+    if (data.preservePhone) log('-> GIỮ SĐT đang được Nhanh.vn nạp vì template ghi Số điện thoại: cũ.');
+    if (data.preserveAddress) log('-> GIỮ địa chỉ đang được Nhanh.vn nạp vì template ghi Địa chỉ: cũ.');
   }
   if (!data.preserveCustomerFields && data.name) {
     const el = findByPlaceholder("Tên");
@@ -535,7 +538,7 @@ async function fillForm(data) {
       }
     }
   }
-  if (!data.preserveCustomerFields && data.phone) {
+  if (!data.preserveCustomerFields && !data.preservePhone && data.phone)
     const el = findByPlaceholder("Điện thoại", "Số điện thoại", "SĐT");
     log("Tìm ô 'Điện thoại':", el ? "OK" : "KHÔNG THẤY");
     if (el) {
@@ -551,8 +554,14 @@ async function fillForm(data) {
       }
     }
   }
+  // "Địa chỉ: cũ" nghĩa là giữ nguyên địa chỉ hồ sơ; nếu placeholder còn mặc định,
+  // thử đổi 3 cấp/2 cấp để Nhanh.vn nạp lại đúng cấu trúc đã lưu.
+  if (data.preserveAddress || data.preserveCustomerFields) {
+    await reloadPreservedCustomerAddress();
+  }
+
   // Chỉ tra cứu/chọn lại địa giới khi khác dữ liệu đang có.
-  if (!data.preserveCustomerFields && (data.addressRegion || data.addressRegion2 || data.address)) {
+  if (!data.preserveCustomerFields && !data.preserveAddress && (data.addressRegion || data.addressRegion2 || data.address)) {
     const regionInput = findAddressRegionInput();
     const currentRegion = getRegionDisplayText(regionInput);
     if (data.addressRegion && sameRegionSelection(currentRegion, data.addressRegion)) {
@@ -660,7 +669,7 @@ async function fillForm(data) {
   }
 
   // Chỉ cập nhật địa chỉ chi tiết khi nội dung thực sự khác.
-  if (!data.preserveCustomerFields && data.address) {
+  if (!data.preserveCustomerFields && !data.preserveAddress && data.address) {
     const el = findAddressDetailInput();
     log("Tìm ô 'Địa chỉ chi tiết':", el ? "OK" : "KHÔNG THẤY");
     if (el) {
@@ -1216,6 +1225,57 @@ function findAddressDetailInput() {
 }
 
 // Ô địa chỉ hành chính (Tỉnh/Huyện/Xã) trong app-location-danymic: gõ rồi chọn gợi ý.
+// Khi template ghi "Địa chỉ: cũ", Nhanh.vn phải tự nạp địa chỉ từ hồ sơ khách.
+// Nếu input vẫn là placeholder mặc định, thử đổi cấp địa chỉ để Nhanh.vn nạp lại dữ liệu.
+function isGenericAddressRegionPlaceholder(input) {
+  const placeholder = String(input?.getAttribute("placeholder") || "").trim();
+  const value = String(input?.value || "").trim();
+  const generic = (text) => /tỉnh\s*\/\s*thành phố/i.test(text)
+    && /(quận\s*\/\s*huyện|phường\s*\/\s*xã)/i.test(text);
+  return generic(placeholder) && !value;
+}
+
+async function reloadPreservedCustomerAddress() {
+  const input = findAddressRegionInput();
+  if (!input) {
+    log('Địa chỉ được yêu cầu giữ nguyên nhưng không tìm thấy ô địa giới.');
+    return false;
+  }
+  if (!isGenericAddressRegionPlaceholder(input)) {
+    log(`Địa chỉ cũ đã được Nhanh.vn nạp: "${getRegionDisplayText(input)}"; giữ nguyên, không tra cứu/ghi đè.`);
+    return true;
+  }
+
+  const toggle = findTwoLevelToggle();
+  if (!toggle?.cb) {
+    log('Địa chỉ cũ chưa được nạp (placeholder mặc định) và không tìm thấy toggle Địa chỉ 2 cấp.');
+    return false;
+  }
+
+  const originalMode = !!toggle.cb.checked;
+  const alternateMode = !originalMode;
+  log(`Địa chỉ cũ chưa load; thử chuyển từ chế độ ${originalMode ? "2 cấp" : "3 cấp"} sang ${alternateMode ? "2 cấp" : "3 cấp"} để Nhanh.vn nạp lại hồ sơ.`);
+
+  if (await setTwoLevelAddress(alternateMode)) {
+    await sleep(3000);
+    const refreshed = findAddressRegionInput();
+    if (refreshed && !isGenericAddressRegionPlaceholder(refreshed)) {
+      log(`Đã nạp được địa chỉ cũ sau khi chuyển sang ${alternateMode ? "2 cấp" : "3 cấp"}: "${getRegionDisplayText(refreshed)}". Giữ nguyên dữ liệu hồ sơ.`);
+      return true;
+    }
+  }
+
+  log('Đổi sang cấp địa chỉ còn lại nhưng dữ liệu vẫn chưa nạp; khôi phục chế độ ban đầu và thử chờ thêm.');
+  await setTwoLevelAddress(originalMode);
+  await sleep(3000);
+  const restored = findAddressRegionInput();
+  const loaded = !!restored && !isGenericAddressRegionPlaceholder(restored);
+  log(loaded
+    ? `Địa chỉ cũ đã nạp sau khi khôi phục chế độ ${originalMode ? "2 cấp" : "3 cấp"}: "${getRegionDisplayText(restored)}".`
+    : 'Cả hai chế độ đều chưa hiển thị địa chỉ hồ sơ; không tự điền địa chỉ khác để tránh ghi đè sai.');
+  return loaded;
+}
+
 function findAddressRegionInput() {
   return document.querySelector("app-location-danymic input");
 }
