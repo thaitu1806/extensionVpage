@@ -19,7 +19,7 @@
     "https://api.deepseek.com/*",
     "https://api.telegram.org/*",
     "https://*.workers.dev/*",
-    "https://gemini.google.com/app/*"
+    "https://gemini.google.com/*"
   ],
   "action": {
     "default_popup": "popup.html",
