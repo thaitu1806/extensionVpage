@@ -463,12 +463,12 @@ function addressNeedsAI(extracted) {
   const hasConcatenatedAdminLevels = parts.some((part) =>
     new RegExp(adminType + "\\s+.+\\s+" + adminType + "\\s+", "i").test(part)
   );
-  const wardCount = (region.match(/\\b(?:phường|xã|thị trấn)\\b/gi) || []).length;
+  const wardCount = (region.match(/\b(?:phường|xã|thị trấn)\b/gi) || []).length;
   const duplicatedWard = wardCount > 1;
 
   // Dấu hiệu "thập cẩm" ở phần detail: viết tắt c/c, nhiều từ không dấu chuẩn...
   const detail = extracted.address || "";
-  const messy = /\\bp\\b|\\bq\\d|\\bc\\/c\\b|\\btp\\b/i.test(detail) && !hasWard;
+  const messy = /\bp\b|\bq\d|\bc\/c\b|\btp\b/i.test(detail) && !hasWard;
 
   // Cần AI nếu thiếu cấp, địa chỉ nối liền nhiều cấp, bị lặp phường/xã,
   // hoặc phần chi tiết có dấu hiệu lộn xộn.
