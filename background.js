@@ -397,8 +397,7 @@ function parseProductLines(block) {
     if (!rest) continue;
 
     // Nếu có " - <số tiền>" (format cũ) thì tách ra làm giá. Cho phép giá đứng
-    // ở CUỐI phần tên HOẶC ngay trước dấu phân cách sản phẩm kế (; ,) để xử lý
-    // nhiều sản phẩm có giá nằm trên cùng một dòng.
+    // ở CUỐI phần tên HOẶC ngay trước dấu phân cách sản phẩm kế (; ,) để xử lý    // nhiều sản phẩm có giá nằm trên cùng một dòng.
     let price = 0;
     // Ưu tiên bắt giá ghi trong ngoặc ở bất kỳ vị trí nào của phần sản phẩm,
     // phòng trường hợp văn bản dán có ký tự/dấu câu dư ở cuối.
@@ -669,19 +668,24 @@ async function normalizeAddressWithAI({ apiToken, model, rawAddress }) {
 
 Trả về DUY NHẤT JSON:
 {
-  "detail": "số nhà, đường, tòa nhà/chung cư/ngõ/hẻm (KHÔNG gồm phường/quận/tỉnh)",
-  "ward": "Phường/Xã (ghi đầy đủ: 'Phường An Đông', 'Xã ...', giữ đúng tên; KHÔNG gồm quận/tỉnh)",
-  "district": "Quận/Huyện/Thành phố trực thuộc (VD 'Quận 5', 'Huyện Bình Chánh'); để '' nếu không xác định",
-  "province": "Tỉnh/Thành phố trực thuộc TW (VD 'Hồ Chí Minh', 'Bình Dương')"
+  "detail": "toàn bộ phần địa chỉ không phải cấp hành chính: số nhà, đường, thôn/ấp/khu phố/tổ dân phố, tòa nhà/chung cư/ngõ/hẻm; giữ nguyên tất cả thành phần này, KHÔNG tự chuyển thôn/ấp thành xã/phường",
+  "ward": "Phường/Xã/Thị trấn thực sự (ghi đầy đủ tên và tiền tố; KHÔNG lấy tên thôn/ấp/khu phố làm xã/phường)",
+  "district": "Quận/Huyện/Thành phố/Thị xã thực sự; để '' nếu không xác định hoặc địa chỉ 2 cấp không có cấp này",
+  "province": "Tỉnh/Thành phố trực thuộc TW"
 }
 
-Quy tắc:
-- Viết tắt thường gặp: 'p'/'P.' = Phường, 'q'/'Q.' = Quận, 'tp' = Thành phố, 'c/c' = chung cư, 'đ'/'đường' = đường.
-- Chuẩn hóa hoa thường đúng tên riêng.
-- Chỉ dùng thông tin có trong địa chỉ gốc, KHÔNG bịa phường/quận không có.
-- Phải giữ lại TẤT CẢ cấp hành chính được nêu rõ trong địa chỉ gốc; không được bỏ qua tên thành phố/quận nằm giữa phường và tỉnh.
-- Ví dụ: "84/9 Quang Trung, Lộc Thọ, Nha Trang, Khánh Hòa" -> ward="Phường Lộc Thọ", district="Thành phố Nha Trang", province="Khánh Hòa".
-- Chỉ để district = '' khi địa chỉ gốc thực sự không nêu cấp quận/huyện/thành phố.`;
+QUY TẮC BẮT BUỘC:
+- Bảo toàn từng thành phần địa danh trong địa chỉ gốc. Không được tự ý xóa, gộp, đổi thứ tự hoặc bỏ qua bất kỳ tên riêng nào.
+- Phải phân biệt địa danh thôn/ấp/khu phố/tổ dân phố với đơn vị hành chính xã/phường. Tên địa danh đứng đầu KHÔNG mặc nhiên là xã/phường.
+- Chỉ đưa một thành phần vào ward khi có căn cứ rõ ràng đó là tên đơn vị xã/phường/thị trấn; không suy luận chỉ dựa vào vị trí của nó trong chuỗi.
+- Nếu một tên là thôn/ấp/khu phố/tổ dân phố thì giữ nguyên trong detail, kể cả khi nó đứng trước xã, huyện và tỉnh.
+- Nếu không chắc cấp hành chính của một thành phần, không nâng nó thành xã/phường hoặc huyện; giữ tên đó trong detail và ghi rõ không xác định thay vì đoán.
+- 'p'/'P.' = Phường, 'x' = Xã, 'q'/'Q.' = Quận, 'h' = Huyện, 'tp' = Thành phố, 'c/c' = chung cư, 'đ'/'đường' = đường. Chỉ áp dụng viết tắt khi ngữ cảnh đủ rõ.
+- Chuẩn hóa chính tả/hoa thường nhưng phải giữ nguyên tên riêng và đầy đủ mọi thành phần.
+- Chỉ dùng thông tin có trong địa chỉ gốc hoặc kiến thức địa giới đáng tin cậy; KHÔNG bịa đơn vị hành chính.
+- Ví dụ bắt buộc: "Xuân Đông, Vạn Hưng, Vạn Ninh, Khánh Hòa" -> detail="Xuân Đông", ward="Xã Vạn Hưng", district="Huyện Vạn Ninh", province="Khánh Hòa". KHÔNG được trả ward="Xã Xuân Đông" hoặc bỏ "Vạn Hưng".
+- Ví dụ: "84/9 Quang Trung, Lộc Thọ, Nha Trang, Khánh Hòa" -> detail="84/9 Quang Trung", ward="Phường Lộc Thọ", district="Thành phố Nha Trang", province="Khánh Hòa".
+- Chỉ để district = '' khi địa chỉ gốc thực sự không nêu cấp quận/huyện/thành phố/thị xã.`;
 
   const resp = await fetch(DEEPSEEK_URL, {
     method: "POST",
@@ -798,7 +802,6 @@ function parseCatalog(catalog) {
   return catalog.split(/\r?\n/).map((line) => {
     let t = line.trim().replace(/^\d+[.)]\s*/, ""); // bỏ số thứ tự đầu dòng nếu có
     if (!t) return null;
-
     // Tách GIÁ ở cuối (sau dấu ':' hoặc '-' cuối cùng đứng trước số tiền).
     let price = 0;
     const priceM = t.match(/[:\-]\s*([\d.,]+)\s*(?:vnd|đ)?\s*$/i);
@@ -1197,8 +1200,7 @@ async function runFill(tabId, options = {}) {
     }
     // Chặn trước khi gọi AI hoặc mở/điền form.
     if (hasRecentStopPhrase(collected.messages, msgCount)) {
-      throw new Error("Một trong 3 tin nhắn gần nhất có dấu hiệu tracking/tin CSKH của Bếp; đã hủy thao tác lên đơn.");
-    }
+      throw new Error("Một trong 3 tin nhắn gần nhất có dấu hiệu tracking/tin CSKH của Bếp; đã hủy thao tác lên đơn.");    }
     // Lưu dấu mốc tin nhắn cuối và template đơn hàng tại thời điểm trích xuất ban đầu.
     // Dấu mốc này giúp phân biệt tin nhắn mới với hội thoại đã đọc.
     initialMessages = [...collected.messages];
@@ -1597,7 +1599,6 @@ async function sendGeminiMessage(tabId, message) {
         error: "Không tìm thấy ô chat Gemini. Kiểm tra đăng nhập và thử lại.",
         diagnostic: { href: location.href, title: document.title, editorFound: false }
       };
-
       const responseSelector = "model-response, [data-test-id='model-response'], .model-response";
       const oldNodes = Array.from(document.querySelectorAll(responseSelector));
       const oldCount = oldNodes.length;
@@ -1997,8 +1998,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
       blog(`[BOX TEST] Đọc được ${recentMessages.length}/${lastN} tin sau ${Math.round((Date.now() - waitStartedAt) / 1000)} giây chờ.`);
       recentMessages.forEach((m, index) => {
-        const rawText = String(m?.rawText || m?.text || "");
-        const extractedText = String(m?.extractedText || "");
+        const rawText = String(m?.rawText || m?.text || "");        const extractedText = String(m?.extractedText || "");
         const normalized = normalizeTrackingText(rawText);
         const trackingLink = /https?:\/\/(?:www\.)?nhanh\.vn\/tracking(?:[/?#]|$)/i.test(rawText);
         const trackingWords = ["theo doi van chuyen", "ma don hang", "thong bao tu bep", "tran trong"].filter(x => normalized.includes(x));
@@ -2397,8 +2397,7 @@ async function restoreVpageContentScript(tabId) {
 }
 
 // Liệt kê hội thoại theo chế độ: V2 dùng .conv-item; V1 giữ selector cũ.
-async function listConversations(tabId, scanMode = "unread", recentCount = 5) {
-  try {
+async function listConversations(tabId, scanMode = "unread", recentCount = 5) {  try {
     const results = await chrome.scripting.executeScript({
       target: { tabId, frameIds: [0] },
       func: function (mode, count) {
@@ -2797,8 +2796,7 @@ async function getLatestUndeliveredTrackingUrl(tabId) {
             .toLowerCase().replace(/đ/g, "d")
             .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
             .replace(/\s+/g, " ").trim();
-          const links = Array.from(item.querySelectorAll('a[href*="/tracking"]'));
-          const linkText = links.map((a) => String(a.innerText || a.textContent || "").toLowerCase()).join(" ");
+          const links = Array.from(item.querySelectorAll('a[href*="/tracking"]'));          const linkText = links.map((a) => String(a.innerText || a.textContent || "").toLowerCase()).join(" ");
           const isTarget = text.includes("chua giao duoc thanh cong")
             || (text.includes("tran trong") && text.includes("ma van don"))
             || text.includes("giao hang that bai")
@@ -3197,8 +3195,7 @@ async function runScanCycle() {
       } else if (unchangedCount >= stableThreshold && tab.active) {
         blog(`DOM ổn định ${unchangedCount} lần nhưng Vpage đang là tab active; hoãn F5 để không làm gián đoạn thao tác người dùng.`);
       } else {
-        blog(`DOM snapshot: dữ liệu ổn định ${unchangedCount} lần liên tiếp (ngưỡng refresh: ${stableThreshold}).`);
-      }
+        blog(`DOM snapshot: dữ liệu ổn định ${unchangedCount} lần liên tiếp (ngưỡng refresh: ${stableThreshold}).`);      }
     }
 
     // "Vài giây trước" không cần parse timestamp và tuyệt đối không được
@@ -3597,8 +3594,7 @@ function waitTabComplete(tabId, timeout = 20000) {
 }
 
 // Click vào box hội thoại ĐẦU TIÊN (.item) trong danh sách bên trái của vpage.
-// Sau khi điều hướng với ?customerName=<SĐT>, danh sách được lọc theo SĐT nên
-// box đầu tiên chính là hội thoại của khách cần lên đơn. Trước khi click, kiểm
+// Sau khi điều hướng với ?customerName=<SĐT>, danh sách được lọc theo SĐT nên// box đầu tiên chính là hội thoại của khách cần lên đơn. Trước khi click, kiểm
 // tra text của item có chứa SĐT để tránh click nhầm khi danh sách chưa filter.
 // Chờ box xuất hiện tối đa `timeout` ms. Trả tên hội thoại đã click hoặc "" nếu thất bại.
 async function openFirstConversation(tabId, phone = "", timeout = 15000) {
@@ -3997,8 +3993,7 @@ async function fillOrderByPhone(phone) {
       try {
         blog("Tracking tự động: đơn đã lưu; bắt đầu lấy link lịch trình và gửi vào hội thoại.");
         const trackingResult = await sendAutoOrderTrackingLink(tab.id);
-        res.trackingLinkSent = !!trackingResult?.ok;
-        if (!trackingResult?.ok) res.trackingLinkError = trackingResult?.reason || "tracking-link-failed";
+        res.trackingLinkSent = !!trackingResult?.ok;        if (!trackingResult?.ok) res.trackingLinkError = trackingResult?.reason || "tracking-link-failed";
       } catch (e) {
         res.trackingLinkSent = false;
         res.trackingLinkError = e?.message || String(e);
