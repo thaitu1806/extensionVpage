@@ -455,11 +455,24 @@ function addressNeedsAI(extracted) {
   const parts = region.split(",").map((s) => s.trim()).filter(Boolean);
   const hasWard = /(phường|xã|thị trấn)(?=\s|,|$)/i.test(region);
   const hasProvinceLike = parts.length >= 2; // có ít nhất Phường + Tỉnh
+
+  // Phát hiện nhiều cấp hành chính bị nối liền trong cùng một cụm,
+  // ví dụ "xã Lình Huỳnh huyện Hòn Đất Kiên Giang".
+  // Trường hợp này không được coi là địa chỉ đã chuẩn chỉ vì có từ "xã".
+  const adminType = "(?:phường|xã|thị trấn|quận|huyện|thị xã|thành phố|tỉnh)";
+  const hasConcatenatedAdminLevels = parts.some((part) =>
+    new RegExp(adminType + "\\s+.+\\s+" + adminType + "\\s+", "i").test(part)
+  );
+  const wardCount = (region.match(/\\b(?:phường|xã|thị trấn)\\b/gi) || []).length;
+  const duplicatedWard = wardCount > 1;
+
   // Dấu hiệu "thập cẩm" ở phần detail: viết tắt c/c, nhiều từ không dấu chuẩn...
   const detail = extracted.address || "";
-  const messy = /\bp\b|\bq\d|\bc\/c\b|\btp\b/i.test(detail) && !hasWard;
-  // Cần AI nếu: thiếu phường rõ, hoặc region quá ngắn, hoặc detail lộn xộn.
-  if (!hasWard || !hasProvinceLike) return true;
+  const messy = /\\bp\\b|\\bq\\d|\\bc\\/c\\b|\\btp\\b/i.test(detail) && !hasWard;
+
+  // Cần AI nếu thiếu cấp, địa chỉ nối liền nhiều cấp, bị lặp phường/xã,
+  // hoặc phần chi tiết có dấu hiệu lộn xộn.
+  if (!hasWard || !hasProvinceLike || hasConcatenatedAdminLevels || duplicatedWard) return true;
   if (messy) return true;
   return false;
 }
