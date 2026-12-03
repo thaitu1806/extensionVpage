@@ -1414,7 +1414,7 @@ function normalizeRegionText(value) {
     .replace(/\s*,\s*/g, ", ")
     // Nhanh.vn lưu/tìm tên tỉnh không kèm tiền tố "Tỉnh".
     // Chỉ bỏ tiền tố ở đầu một cụm địa giới, giữ nguyên tên tỉnh phía sau.
-    .replace(/(^|,\\s*)tỉnh\\s+/gi, "$1")
+    .replace(/(^|,\s*)tỉnh\s+/gi, "$1")
     .replace(/[\r\n]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
