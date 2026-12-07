@@ -2266,53 +2266,95 @@ async function tgSend(token, chatId, text, replyMarkup) {
   }
 }
 
-// Đảm bảo có một tab scanner Vpage riêng, không phụ thuộc tab người dùng.
-// ID được lưu trong storage để tái sử dụng sau khi service worker ngủ/khởi động lại.
+// Khóa dùng chung để các lần gọi đồng thời không tạo nhiều tab scanner.
+let _scannerTabPromise = null;
+
+// Đảm bảo có một tab scanner Vpage; ưu tiên tái sử dụng tab đã lưu hoặc tab conversation có sẵn.
 async function ensureScannerConversationTab() {
-  const state = await chrome.storage.local.get({ vpageScannerTabId: 0 });
-  const savedId = Number(state.vpageScannerTabId) || 0;
+  if (_scannerTabPromise) {
+    blog("Tab scanner: đang có yêu cầu khởi tạo khác; chờ dùng chung kết quả.");
+    return _scannerTabPromise;
+  }
 
-  if (savedId) {
-    try {
-      const existing = await chrome.tabs.get(savedId);
-      const url = new URL(String(existing.url || ""));
-      const isConversation = url.hostname === "vpage.nhanh.vn" &&
-        (url.pathname === "/conversation" || url.pathname.startsWith("/conversation/"));
-      if (isConversation) {
-        try { await chrome.tabs.update(existing.id, { autoDiscardable: false }); } catch (_) {}
-        blog(`Dùng lại tab scanner Vpage #${existing.id}; status=${existing.status || "?"}, discarded=${!!existing.discarded}, active=${!!existing.active}.`);
-        return existing;
+  _scannerTabPromise = (async () => {
+    const state = await chrome.storage.local.get({ vpageScannerTabId: 0 });
+    const savedId = Number(state.vpageScannerTabId) || 0;
+    let savedTab = null;
+
+    if (savedId) {
+      try {
+        savedTab = await chrome.tabs.get(savedId);
+        const url = new URL(String(savedTab.url || ""));
+        const isConversation = url.hostname === "vpage.nhanh.vn" &&
+          (url.pathname === "/conversation" || url.pathname.startsWith("/conversation/"));
+        if (isConversation) {
+          try { await chrome.tabs.update(savedTab.id, { autoDiscardable: false }); } catch (_) {}
+          blog(`Dùng lại tab scanner Vpage #${savedTab.id}; status=${savedTab.status || "?"}, discarded=${!!savedTab.discarded}, active=${!!savedTab.active}.`);
+          return savedTab;
+        }
+        blog(`Tab scanner cũ #${savedId} không còn ở trang conversation; tìm tab Vpage có sẵn trước khi tạo mới.`);
+      } catch (e) {
+        blog(`Không truy cập được tab scanner cũ #${savedId}: ${e?.message || e}; tìm tab Vpage có sẵn.`);
       }
-      blog(`Tab scanner cũ #${savedId} không còn ở trang conversation; tạo tab scanner mới, không điều hướng tab cũ.`);
-    } catch (e) {
-      blog(`Tab scanner cũ #${savedId} không còn tồn tại: ${e?.message || e}; sẽ tạo tab mới.`);
     }
+
+    // Không tạo tab mới chỉ vì ID lưu cũ bị redirect/đổi URL.
+    const existingTabs = await chrome.tabs.query({ url: "https://vpage.nhanh.vn/*" });
+    const candidates = (existingTabs || []).filter((tab) => {
+      try {
+        const url = new URL(String(tab.url || ""));
+        return url.hostname === "vpage.nhanh.vn" &&
+          (url.pathname === "/conversation" || url.pathname.startsWith("/conversation/"));
+      } catch (_) {
+        return false;
+      }
+    });
+
+    // Ưu tiên tab đã tải xong, chưa discard; kế đến tab đang hoạt động.
+    const reusable = candidates.find((tab) => tab.status === "complete" && !tab.discarded)
+      || candidates.find((tab) => !tab.discarded)
+      || candidates.find((tab) => tab.active)
+      || candidates[0];
+
+    if (reusable?.id) {
+      await chrome.storage.local.set({ vpageScannerTabId: reusable.id });
+      try { await chrome.tabs.update(reusable.id, { autoDiscardable: false }); } catch (_) {}
+      blog(`Tái sử dụng tab Vpage conversation có sẵn #${reusable.id}; cập nhật vpageScannerTabId (thay ID cũ #${savedId || "none"}).`);
+      return reusable;
+    }
+
+    // Chỉ tạo mới khi không tồn tại tab conversation nào có thể tái sử dụng.
+    const scannerUrl = "https://vpage.nhanh.vn/conversation";
+    blog("Không tìm thấy tab Vpage conversation đang mở; tạo một tab scanner nền mới.");
+    const created = await chrome.tabs.create({ url: scannerUrl, active: false });
+    if (!created?.id) throw new Error("Chrome không trả về ID của tab scanner Vpage.");
+
+    await chrome.storage.local.set({ vpageScannerTabId: created.id });
+    try { await chrome.tabs.update(created.id, { autoDiscardable: false }); } catch (_) {}
+
+    blog(`Đã tạo tab scanner Vpage mới #${created.id} ở nền; chờ tải trang.`);
+    const loaded = await waitTabComplete(created.id, 60000);
+    if (!loaded) {
+      blog(`Tab scanner #${created.id} chưa complete sau 60 giây; giữ ID để thử lại chu kỳ sau.`);
+      return null;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    const readyTab = await chrome.tabs.get(created.id);
+    if (readyTab.discarded || readyTab.status !== "complete") {
+      blog(`Tab scanner #${created.id} chưa sẵn sàng: status=${readyTab.status}, discarded=${!!readyTab.discarded}; hoãn scan đến chu kỳ sau.`);
+      return null;
+    }
+    await restoreVpageContentScript(created.id);
+    blog(`Tab scanner Vpage #${created.id} đã tải và content script sẵn sàng.`);
+    return readyTab;
+  })();
+
+  try {
+    return await _scannerTabPromise;
+  } finally {
+    _scannerTabPromise = null;
   }
-
-  // Không tái sử dụng tab Vpage đang mở của người dùng: scanner phải độc lập.
-  const scannerUrl = "https://vpage.nhanh.vn/conversation";
-  const created = await chrome.tabs.create({ url: scannerUrl, active: false });
-  if (!created?.id) throw new Error("Chrome không trả về ID của tab scanner Vpage.");
-
-  await chrome.storage.local.set({ vpageScannerTabId: created.id });
-  try { await chrome.tabs.update(created.id, { autoDiscardable: false }); } catch (_) {}
-
-  blog(`Đã tạo tab scanner Vpage riêng #${created.id} ở nền; chờ tải trang.`);
-  const loaded = await waitTabComplete(created.id, 60000);
-  if (!loaded) {
-    blog(`Tab scanner #${created.id} chưa complete sau 60 giây; giữ ID để thử lại chu kỳ sau.`);
-    return null;
-  }
-
-  await new Promise((resolve) => setTimeout(resolve, 3000));
-  const readyTab = await chrome.tabs.get(created.id);
-  if (readyTab.discarded || readyTab.status !== "complete") {
-    blog(`Tab scanner #${created.id} chưa sẵn sàng: status=${readyTab.status}, discarded=${!!readyTab.discarded}; hoãn scan đến chu kỳ sau.`);
-    return null;
-  }
-  await restoreVpageContentScript(created.id);
-  blog(`Tab scanner Vpage #${created.id} đã tải và content script sẵn sàng.`);
-  return readyTab;
 }
 
 // Tìm tab conversation của vpage (giữ lại để tương thích/debug; scan dùng scanner riêng).
