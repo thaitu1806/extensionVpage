@@ -321,12 +321,53 @@ function findByPlaceholder(...keywords) {
   return null;
 }
 
-// CHỈ coi là có form đơn hàng khi thấy component đặc trưng của màn tạo đơn (crmadd).
-// Không dựa vào placeholder chung chung vì trang chat cũng có ô tên/điện thoại.
+// Nhận diện form tạo đơn theo component cũ hoặc tổ hợp phần tử đặc trưng.
+// crmadd2 có thể thay đổi tên component giữa các phiên bản; không dùng riêng
+// placeholder Tên/SĐT vì trang chat cũng có các ô tương tự.
 function hasOrderForm() {
-  return !!document.querySelector(
+  const knownComponent = document.querySelector(
     "app-crmadd-v2, app-crmadd-new, app-customer-crm-component, app-product-crm-component"
   );
+  if (knownComponent) return true;
+
+  const productInput = document.querySelector(
+    "app-c-product-suggestion input[type='text'], app-c-suggestion-product input[type='text']"
+  ) || Array.from(document.querySelectorAll("label")).some((label) => {
+    if (!/tìm sản phẩm/i.test(textOf(label))) return false;
+    const wrap = label.closest(".form-floating") || label.parentElement;
+    return !!wrap?.querySelector("input[type='text'], input:not([type])");
+  });
+
+  const customerField = !!(
+    findByPlaceholder("Tên")
+    || findByPlaceholder("Điện thoại", "Số điện thoại", "SĐT")
+    || findByPlaceholder("Địa chỉ")
+  );
+
+  return !!(productInput && customerField);
+}
+
+function getOrderFormDiagnostic() {
+  const components = Array.from(document.querySelectorAll(
+    "app-crmadd-v2, app-crmadd-new, app-customer-crm-component, app-product-crm-component, app-c-product-suggestion, app-c-suggestion-product"
+  )).map((el) => el.tagName.toLowerCase());
+  const inputs = Array.from(document.querySelectorAll("input, textarea"))
+    .filter((el) => el.getClientRects().length > 0)
+    .slice(0, 30)
+    .map((el) => ({
+      tag: el.tagName.toLowerCase(),
+      type: el.type || "",
+      placeholder: el.placeholder || "",
+      ariaLabel: el.getAttribute("aria-label") || ""
+    }));
+  return {
+    href: location.href,
+    readyState: document.readyState,
+    hasOrderForm: hasOrderForm(),
+    components: [...new Set(components)],
+    visibleInputs: inputs,
+    bodyText: (document.body?.innerText || "").replace(/\\s+/g, " ").slice(0, 500)
+  };
 }
 
 // Frame này có phải là iframe tạo đơn (crmadd) không?
@@ -417,7 +458,7 @@ function clickOrderTabStrict() {
 }
 
 // Chờ tới khi form đơn hàng xuất hiện (tối đa ~timeout ms).
-async function waitForOrderForm(timeout = 4000) {
+async function waitForOrderForm(timeout = 20000) {
   const start = Date.now();
   while (Date.now() - start < timeout) {
     if (hasOrderForm()) return true;
@@ -478,7 +519,7 @@ async function fillForm(data) {
   // Chờ form render (phòng khi iframe vừa được hiển thị).
   if (!hasOrderForm()) {
     log("Form chưa sẵn sàng -> chờ render...");
-    await waitForOrderForm(6000);
+    const appeared = await waitForOrderForm(20000);\n    log("Chờ form tạo đơn:", appeared ? "đã render" : "hết thời gian", JSON.stringify(getOrderFormDiagnostic()));
   }
 
   if (!hasOrderForm()) {
