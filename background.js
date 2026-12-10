@@ -3151,6 +3151,23 @@ async function runScanCycle() {
     return;
   }
 
+  // Phương án B: ưu tiên focus Vpage trong giai đoạn quét/đọc hội thoại để
+  // Chrome render DOM đầy đủ; Gemini và các tab vệ tinh vẫn chạy nền.
+  // runScanCycleSafe sẽ trả focus về tab ban đầu sau khi lượt quét kết thúc.
+  if (_scanFocusContext) _scanFocusContext.scannerTabId = tab.id;
+  try {
+    const currentTab = await chrome.tabs.get(tab.id);
+    if (!currentTab.active) {
+      await chrome.tabs.update(tab.id, { active: true });
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      blog(`Scan focus: đã chuyển focus sang tab Vpage scanner #${tab.id}.`);
+    } else {
+      blog(`Scan focus: Vpage scanner #${tab.id} đã active; tiếp tục quét.`);
+    }
+  } catch (e) {
+    blog(`Scan focus: không thể focus tab Vpage #${tab.id}: ${e?.message || e}`);
+  }
+
   // Không để Chrome tự động discard tab scanner nếu có thể.
   try {
     await chrome.tabs.update(tab.id, { autoDiscardable: false });
@@ -4195,6 +4212,32 @@ function disconnectCommandSocket() {
 
 // Khóa chống chạy chồng nhiều lượt quét nếu một lượt mất hơn chu kỳ alarm.
 let _scanBusy = false;
+let _scanFocusContext = null;
+
+async function restoreScanFocus() {
+  const context = _scanFocusContext;
+  _scanFocusContext = null;
+  if (!context?.scannerTabId || !context?.originalTabId ||
+      context.scannerTabId === context.originalTabId) return;
+
+  try {
+    // Chỉ trả focus nếu scanner vẫn là tab active. Nếu người dùng đã tự chuyển
+    // sang tab khác trong lúc quét, tuyệt đối không giành focus lại.
+    const activeTabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    const activeTab = activeTabs?.[0];
+    if (activeTab?.id !== context.scannerTabId) {
+      blog("Scan focus: người dùng đã chuyển tab trong lúc quét; không tự đổi focus.");
+      return;
+    }
+    const originalTab = await chrome.tabs.get(context.originalTabId);
+    if (!originalTab?.id) return;
+    await chrome.tabs.update(originalTab.id, { active: true });
+    blog(`Scan focus: đã trả focus về tab người dùng #${originalTab.id}.`);
+  } catch (e) {
+    blog(`Scan focus: không khôi phục được tab trước khi quét: ${e?.message || e}`);
+  }
+}
+
 async function runScanCycleSafe() {
   if (_scanBusy) {
     blog("Quét bỏ qua: lượt quét trước vẫn đang chạy.");
@@ -4202,6 +4245,12 @@ async function runScanCycleSafe() {
   }
   _scanBusy = true;
   try {
+    // Ghi nhận tab người dùng trước khi scanner tạm lấy focus.
+    const activeTabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    _scanFocusContext = {
+      originalTabId: activeTabs?.[0]?.id || null,
+      scannerTabId: null
+    };
     await runScanCycle();
     // Chỉ ghi nhận sau khi một lượt quét đã kết thúc bình thường.
     // Khóa riêng biệt để việc lưu thời gian không ghi đè cấu hình người dùng.
@@ -4211,6 +4260,7 @@ async function runScanCycleSafe() {
   } catch (e) {
     blog("runScanCycle lỗi:", e?.stack || e?.message || String(e));
   } finally {
+    await restoreScanFocus();
     _scanBusy = false;
   }
 }
