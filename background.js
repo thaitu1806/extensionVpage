@@ -4214,30 +4214,6 @@ function disconnectCommandSocket() {
 let _scanBusy = false;
 let _scanFocusContext = null;
 
-async function restoreScanFocus() {
-  const context = _scanFocusContext;
-  _scanFocusContext = null;
-  if (!context?.scannerTabId || !context?.originalTabId ||
-      context.scannerTabId === context.originalTabId) return;
-
-  try {
-    // Chỉ trả focus nếu scanner vẫn là tab active. Nếu người dùng đã tự chuyển
-    // sang tab khác trong lúc quét, tuyệt đối không giành focus lại.
-    const activeTabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    const activeTab = activeTabs?.[0];
-    if (activeTab?.id !== context.scannerTabId) {
-      blog("Scan focus: người dùng đã chuyển tab trong lúc quét; không tự đổi focus.");
-      return;
-    }
-    const originalTab = await chrome.tabs.get(context.originalTabId);
-    if (!originalTab?.id) return;
-    await chrome.tabs.update(originalTab.id, { active: true });
-    blog(`Scan focus: đã trả focus về tab người dùng #${originalTab.id}.`);
-  } catch (e) {
-    blog(`Scan focus: không khôi phục được tab trước khi quét: ${e?.message || e}`);
-  }
-}
-
 async function runScanCycleSafe() {
   if (_scanBusy) {
     blog("Quét bỏ qua: lượt quét trước vẫn đang chạy.");
@@ -4245,12 +4221,9 @@ async function runScanCycleSafe() {
   }
   _scanBusy = true;
   try {
-    // Ghi nhận tab người dùng trước khi scanner tạm lấy focus.
-    const activeTabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    _scanFocusContext = {
-      originalTabId: activeTabs?.[0]?.id || null,
-      scannerTabId: null
-    };
+    // Browser chạy tự động: Vpage được giữ focus sau khi scanner kích hoạt,
+    // không cần ghi nhớ hoặc khôi phục tab ban đầu.
+    _scanFocusContext = { scannerTabId: null };
     await runScanCycle();
     // Chỉ ghi nhận sau khi một lượt quét đã kết thúc bình thường.
     // Khóa riêng biệt để việc lưu thời gian không ghi đè cấu hình người dùng.
@@ -4260,7 +4233,7 @@ async function runScanCycleSafe() {
   } catch (e) {
     blog("runScanCycle lỗi:", e?.stack || e?.message || String(e));
   } finally {
-    await restoreScanFocus();
+    _scanFocusContext = null;
     _scanBusy = false;
   }
 }
