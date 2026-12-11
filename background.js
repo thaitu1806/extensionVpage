@@ -1065,9 +1065,40 @@ async function getFrameIds(tabId) {
   return (await getFrames(tabId)).map((f) => f.frameId);
 }
 
+// Đóng popup/thông báo có nút .btn-close trên TOÀN BỘ frame của tab
+// trước mọi thao tác tự động. Không chờ popup xuất hiện lâu để tránh làm chậm scanner.
+async function closePopupsBeforeAction(tabId, reason = "automation action") {
+  let totalClosed = 0;
+  let frames = [];
+  try { frames = await getFrameIds(tabId); } catch (_) { frames = [0]; }
+  for (const frameId of frames) {
+    try {
+      const results = await chrome.scripting.executeScript({
+        target: { tabId, frameIds: [frameId] },
+        func: () => {
+          const visible = (el) => !!(el && el.isConnected && el.getClientRects().length
+            && !el.disabled && getComputedStyle(el).visibility !== "hidden"
+            && getComputedStyle(el).display !== "none");
+          const buttons = Array.from(document.querySelectorAll("button.btn-close, .btn-close"))
+            .filter(visible);
+          for (const button of buttons) button.click();
+          return buttons.length;
+        }
+      });
+      totalClosed += Number(results?.[0]?.result) || 0;
+    } catch (e) {
+      // Frame có thể vừa điều hướng; không chặn thao tác chính.
+      blog(`Đóng popup .btn-close frame ${frameId} không thực hiện được: ${e?.message || e}`);
+    }
+  }
+  if (totalClosed) blog(`Đã đóng ${totalClosed} popup .btn-close trước ${reason} (tab #${tabId}).`);
+  return totalClosed;
+}
+
 // Gửi message tới 1 frame; nếu frame chưa có content script (lỗi "Receiving end
 // does not exist"), tự inject content.js rồi thử lại.
 async function sendToFrame(tabId, frameId, message) {
+  await closePopupsBeforeAction(tabId, message?.type || "content-script action");
   try {
     return await chrome.tabs.sendMessage(tabId, message, { frameId });
   } catch (e) {
@@ -2514,6 +2545,7 @@ async function restoreVpageContentScript(tabId) {
 
 // Liệt kê hội thoại theo chế độ: V2 dùng .conv-item; V1 giữ selector cũ.
 async function listConversations(tabId, scanMode = "unread", recentCount = 5) {  try {
+    await closePopupsBeforeAction(tabId, "quét danh sách hội thoại");
     const results = await chrome.scripting.executeScript({
       target: { tabId, frameIds: [0] },
       func: function (mode, count) {
@@ -2598,6 +2630,7 @@ async function listConversations(tabId, scanMode = "unread", recentCount = 5) { 
 // Mở hội thoại: V2 định danh bằng PSID, V1 giữ nguyên cách tìm cũ.
 async function openConversationById(tabId, convId, scanMode = "unread") {
   try {
+    await closePopupsBeforeAction(tabId, "click mở hội thoại");
     const results = await chrome.scripting.executeScript({
       target: { tabId, frameIds: [0] },
       func: function (wantId, mode) {
@@ -3211,6 +3244,8 @@ async function runScanCycle() {
     blog("Quét hủy: không tạo/khôi phục được tab scanner Vpage; giữ nguyên checkpoint để thử lại chu kỳ sau.");
     return;
   }
+
+  await closePopupsBeforeAction(tab.id, "bắt đầu chu kỳ quét");
 
   // Phương án B: ưu tiên focus Vpage trong giai đoạn quét/đọc hội thoại để
   // Chrome render DOM đầy đủ; Gemini và các tab vệ tinh vẫn chạy nền.
