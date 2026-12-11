@@ -377,28 +377,38 @@ function isOrderFrame() {
   return /crmadd/i.test(href) || hasOrderForm();
 }
 
-// Đóng nút Close của popup/thông báo xuất hiện khi mở tab Đơn hàng.
-// Không kiểm tra nội dung popup: chỉ cần có nút đóng hiển thị là click.
+// Ưu tiên đóng mọi nút có class btn-close (không phụ thuộc aria-label
+// là "Close", "Đóng" hay ngôn ngữ khác) trước các thao tác tự động.
 async function closeVisibleNoticeCloseButtons(timeout = 5000) {
   const started = Date.now();
   const clickedButtons = new WeakSet();
   let totalClosed = 0;
 
   while (Date.now() - started < timeout) {
-    const buttons = Array.from(document.querySelectorAll('button.btn-close[aria-label="Close"]'))
-      .filter((el) => el.isConnected && el.getClientRects().length > 0 && !clickedButtons.has(el));
+    const buttons = Array.from(document.querySelectorAll('button.btn-close, .btn-close'))
+      .filter((el) => el.isConnected && el.getClientRects().length > 0 && !el.disabled && !clickedButtons.has(el));
 
     for (const button of buttons) {
       clickedButtons.add(button);
       button.click();
       totalClosed++;
-      log('Đã click nút Close của popup/thông báo khi mở tab Đơn hàng.');
+      log('Ưu tiên đóng phần tử .btn-close trước thao tác tự động:', {
+        tag: button.tagName,
+        ariaLabel: button.getAttribute('aria-label') || ""
+      });
     }
     await sleep(200);
   }
 
-  if (totalClosed) log(`Đã click đóng ${totalClosed} nút Close.`);
+  if (totalClosed) log(`Đã click đóng ${totalClosed} phần tử .btn-close.`);
   return totalClosed;
+}
+
+// Khi iframe tạo đơn vừa được tải/reload, chủ động đóng popup đang hiển thị.
+if (isOrderFrame()) {
+  closeVisibleNoticeCloseButtons(5000).catch((e) =>
+    log("Lỗi đóng .btn-close sau khi tải/reload iframe đơn hàng:", e?.message || e)
+  );
 }
 
 // Click riêng tab điều hướng "Đơn hàng" dạng Angular Material tab (mat-tab-label / role=tab).
@@ -515,6 +525,9 @@ async function fillForm(data) {
     log("KẾT: frame này KHÔNG phải frame tạo đơn -> bỏ qua.");
     return { filled: false, info: "Không phải frame tạo đơn." };
   }
+
+  // Trước khi điền form, ưu tiên đóng popup/nút .btn-close đang che giao diện.
+  await closeVisibleNoticeCloseButtons(1000);
 
   // Chờ form render (phòng khi iframe vừa được hiển thị).
   if (!hasOrderForm()) {
@@ -2867,11 +2880,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return false;
   }
   if (msg?.type === "OPEN_ORDER_TAB") {
-    // Mở tab Đơn hàng rồi theo dõi vài giây để đóng mọi popup có nút Close.
-    const clicked = clickOrderTabStrict();
-    closeVisibleNoticeCloseButtons(5000)
-      .then((closedCount) => sendResponse({ clicked, closedCount }))
-      .catch((e) => sendResponse({ clicked, error: e?.message || String(e) }));
+    // Đóng popup/nút .btn-close trước, sau đó mới click tab Đơn hàng tự động.
+    (async () => {
+      const closedBefore = await closeVisibleNoticeCloseButtons(1000);
+      const clicked = clickOrderTabStrict();
+      const closedAfter = await closeVisibleNoticeCloseButtons(5000);
+      sendResponse({ clicked, closedBefore, closedAfter });
+    })().catch((e) => sendResponse({ clicked: false, error: e?.message || String(e) }));
     return true;
   }
   if (msg?.type === "FILL_FORM") {
