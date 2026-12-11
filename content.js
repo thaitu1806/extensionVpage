@@ -519,7 +519,8 @@ async function fillForm(data) {
   // Chờ form render (phòng khi iframe vừa được hiển thị).
   if (!hasOrderForm()) {
     log("Form chưa sẵn sàng -> chờ render...");
-    const appeared = await waitForOrderForm(20000);\n    log("Chờ form tạo đơn:", appeared ? "đã render" : "hết thời gian", JSON.stringify(getOrderFormDiagnostic()));
+    const appeared = await waitForOrderForm(20000);
+    log("Chờ form tạo đơn:", appeared ? "đã render" : "hết thời gian", JSON.stringify(getOrderFormDiagnostic()));
   }
 
   if (!hasOrderForm()) {
