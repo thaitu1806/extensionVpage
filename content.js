@@ -379,12 +379,13 @@ function isOrderFrame() {
 
 // Ưu tiên đóng mọi nút có class btn-close (không phụ thuộc aria-label
 // là "Close", "Đóng" hay ngôn ngữ khác) trước các thao tác tự động.
-async function closeVisibleNoticeCloseButtons(timeout = 5000) {
+async function closeVisibleNoticeCloseButtons(timeout = 300) {
   const started = Date.now();
   const clickedButtons = new WeakSet();
   let totalClosed = 0;
 
-  while (Date.now() - started < timeout) {
+  // Quét ngay lập tức và thêm vài lượt ngắn để bắt popup vừa render.
+  do {
     const buttons = Array.from(document.querySelectorAll('button.btn-close, .btn-close'))
       .filter((el) => el.isConnected && el.getClientRects().length > 0 && !el.disabled && !clickedButtons.has(el));
 
@@ -392,24 +393,21 @@ async function closeVisibleNoticeCloseButtons(timeout = 5000) {
       clickedButtons.add(button);
       button.click();
       totalClosed++;
-      log('Ưu tiên đóng phần tử .btn-close trước thao tác tự động:', {
+      log('Đã đóng popup .btn-close trước thao tác tự động:', {
         tag: button.tagName,
-        ariaLabel: button.getAttribute('aria-label') || ""
+        ariaLabel: button.getAttribute("aria-label") || ""
       });
     }
-    await sleep(200);
-  }
+    if (Date.now() - started >= timeout) break;
+    await sleep(100);
+  } while (Date.now() - started < timeout);
 
   if (totalClosed) log(`Đã click đóng ${totalClosed} phần tử .btn-close.`);
   return totalClosed;
 }
 
-// Khi iframe tạo đơn vừa được tải/reload, chủ động đóng popup đang hiển thị.
-if (isOrderFrame()) {
-  closeVisibleNoticeCloseButtons(5000).catch((e) =>
-    log("Lỗi đóng .btn-close sau khi tải/reload iframe đơn hàng:", e?.message || e)
-  );
-}
+// Không tự chạy vòng chờ khi iframe vừa tải; background chủ động đóng
+// popup ngay trước từng thao tác quét/đọc/click/điền/lưu.
 
 // Click riêng tab điều hướng "Đơn hàng" dạng Angular Material tab (mat-tab-label / role=tab).
 // Dùng khớp CHÍNH XÁC text để không nhầm với các mục menu khác.
@@ -527,7 +525,7 @@ async function fillForm(data) {
   }
 
   // Trước khi điền form, ưu tiên đóng popup/nút .btn-close đang che giao diện.
-  await closeVisibleNoticeCloseButtons(1000);
+  await closeVisibleNoticeCloseButtons(300);
 
   // Chờ form render (phòng khi iframe vừa được hiển thị).
   if (!hasOrderForm()) {
@@ -2884,7 +2882,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     (async () => {
       const closedBefore = await closeVisibleNoticeCloseButtons(1000);
       const clicked = clickOrderTabStrict();
-      const closedAfter = await closeVisibleNoticeCloseButtons(5000);
+      const closedAfter = await closeVisibleNoticeCloseButtons(300);
       sendResponse({ clicked, closedBefore, closedAfter });
     })().catch((e) => sendResponse({ clicked: false, error: e?.message || String(e) }));
     return true;
