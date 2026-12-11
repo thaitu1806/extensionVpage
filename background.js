@@ -1844,6 +1844,65 @@ async function getReusableGeminiTab(conversationUrl) {
   return { tab, targetUrl, contextInitialized: sameContext };
 }
 
+// Gemini cần tab/window ở foreground để DOM editor và thao tác gửi prompt hoạt động ổn định.
+ // Chỉ giữ focus trong lúc xử lý Gemini; nếu người dùng tự chuyển tab/window thì không giành focus lại.
+async function runWithGeminiTabFocused(tab, task) {
+  const targetTabId = tab?.id;
+  if (!targetTabId) throw new Error("Không xác định được tab Gemini để focus.");
+
+  let previousTab = null;
+  let previousWindowId = null;
+  try {
+    const activeTabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    previousTab = activeTabs?.[0] || null;
+    previousWindowId = previousTab?.windowId ?? null;
+
+    const target = await chrome.tabs.get(targetTabId);
+    await chrome.windows.update(target.windowId, { focused: true });
+    await chrome.tabs.update(targetTabId, { active: true });
+
+    // Đợi Chrome chuyển foreground và Gemini nhận trạng thái visible/focus.
+    await new Promise(resolve => setTimeout(resolve, 800));
+    const focusedTab = await chrome.tabs.get(targetTabId);
+    if (!focusedTab.active) {
+      throw new Error("Không thể focus tab Gemini. Vui lòng kiểm tra cửa sổ Chrome.");
+    }
+
+    blog("Gemini focus: đã chuyển sang tab Gemini", {
+      tabId: targetTabId,
+      windowId: focusedTab.windowId,
+      previousTabId: previousTab?.id ?? null
+    });
+    return await task();
+  } finally {
+    if (previousTab?.id != null && previousWindowId != null) {
+      try {
+        const lastFocusedWindow = await chrome.windows.getLastFocused();
+        const activeInGeminiWindow = await chrome.tabs.query({
+          active: true,
+          windowId: tab?.windowId
+        });
+        const stillOnGemini = lastFocusedWindow?.id === tab?.windowId &&
+          activeInGeminiWindow?.[0]?.id === targetTabId;
+
+        // Chỉ khôi phục nếu người dùng chưa chủ động chuyển sang tab/window khác.
+        if (stillOnGemini) {
+          await chrome.windows.update(previousWindowId, { focused: true });
+          await chrome.tabs.update(previousTab.id, { active: true });
+          blog("Gemini focus: đã khôi phục tab trước đó", {
+            tabId: previousTab.id,
+            windowId: previousWindowId
+          });
+        } else {
+          blog("Gemini focus: không khôi phục vì người dùng đã chuyển tab/window");
+        }
+      } catch (restoreError) {
+        blog("Gemini focus: không khôi phục được tab trước đó", restoreError?.message || restoreError);
+      }
+    }
+  }
+}
+
 async function testAddressWithGemini(rawMessage, conversationUrl = "https://gemini.google.com/app/b2af4712d4092d07") {
   const message = String(rawMessage || "").trim();
   if (!message) throw new Error("Nội dung gửi Gemini không được để trống.");
@@ -1851,17 +1910,19 @@ async function testAddressWithGemini(rawMessage, conversationUrl = "https://gemi
 
   const run = _geminiRequestQueue.then(async () => {
     const { tab, targetUrl, contextInitialized } = await getReusableGeminiTab(conversationUrl);
-    if (!contextInitialized) {
-      blog("Khởi tạo context Gemini trên tab dùng chung:", tab.id);
-      await sendGeminiMessage(tab.id, GEMINI_ADDRESS_CONTEXT_PROMPT);
-      await chrome.storage.session.set({
-        geminiTabId: tab.id,
-        geminiContextUrl: targetUrl.href,
-        geminiContextInitialized: true
-      });
-    }
-    blog("Tái sử dụng tab Gemini:", tab.id);
-    return await sendGeminiMessage(tab.id, message);
+    return await runWithGeminiTabFocused(tab, async () => {
+      if (!contextInitialized) {
+        blog("Khởi tạo context Gemini trên tab dùng chung:", tab.id);
+        await sendGeminiMessage(tab.id, GEMINI_ADDRESS_CONTEXT_PROMPT);
+        await chrome.storage.session.set({
+          geminiTabId: tab.id,
+          geminiContextUrl: targetUrl.href,
+          geminiContextInitialized: true
+        });
+      }
+      blog("Tái sử dụng tab Gemini:", tab.id);
+      return await sendGeminiMessage(tab.id, message);
+    });
   });
   _geminiRequestQueue = run.catch(() => {});
   return run;
