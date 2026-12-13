@@ -584,6 +584,26 @@ async function fillForm(data) {
         log(`-> GHI ĐÈ tên khách: giá trị cũ="${existingName}", giá trị mới="${incomingName}".`);
         setNativeValue(el, incomingName);
         fireFocusBlur(el);
+
+        // Nhanh.vn hiển thị autocomplete khách hàng ngay dưới ô Tên.
+        // Nếu để danh sách này mở, thao tác tiếp theo có thể vô tình chọn
+        // hồ sơ khách cũ (trùng/gần tên), khiến Nhanh tự nạp SĐT và địa chỉ
+        // của người khác vào form. Click ra ngoài tại BODY để đóng suggest,
+        // tuyệt đối không click bất kỳ dòng gợi ý nào.
+        await sleep(150);
+        const outsideTarget = document.body || document.documentElement;
+        if (outsideTarget) {
+          for (const eventName of ["pointerdown", "mousedown", "mouseup", "click"]) {
+            outsideTarget.dispatchEvent(new MouseEvent(eventName, {
+              bubbles: true,
+              cancelable: true,
+              view: window
+            }));
+          }
+        }
+        if (typeof el.blur === "function") el.blur();
+        await sleep(350);
+        log("-> Đã click ra ngoài ô Tên để đóng danh sách suggest khách hàng; không chọn hồ sơ gợi ý.");
         done.push("tên");
       }
     }
