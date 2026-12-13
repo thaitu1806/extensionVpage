@@ -144,6 +144,46 @@ function fireFocusBlur(el) {
   el.dispatchEvent(new Event("blur", { bubbles: true }));
 }
 
+// Đóng autocomplete khách hàng bằng Escape khi ô Tên vẫn đang focus.
+// Không blur trước vì một số component Nhanh.vn có thể chọn item đầu tiên
+// trong ul.search-result khi input mất focus.
+async function dismissCustomerAutocomplete(nameInput) {
+  await sleep(250); // chờ debounce tìm kiếm và danh sách suggest render
+  const results = () => Array.from(document.querySelectorAll("ul.search-result"))
+    .filter(el => el.isConnected && el.getClientRects().length > 0
+      && getComputedStyle(el).visibility !== "hidden"
+      && getComputedStyle(el).display !== "none");
+
+  const before = results();
+  if (before.length) {
+    for (const type of ["keydown", "keyup"]) {
+      nameInput.dispatchEvent(new KeyboardEvent(type, {
+        key: "Escape", code: "Escape", keyCode: 27, which: 27,
+        bubbles: true, cancelable: true
+      }));
+    }
+    await sleep(200);
+  }
+
+  const stillOpen = results();
+  if (stillOpen.length) {
+    log("CHẶN điền đơn: autocomplete khách hàng vẫn mở sau Escape.", {
+      lists: stillOpen.length,
+      items: stillOpen.flatMap(list => Array.from(list.querySelectorAll("li"))
+        .map(li => textOf(li))).slice(0, 10)
+    });
+    throw new Error("Danh sách suggest khách hàng chưa đóng; dừng để tránh chọn nhầm hồ sơ khách cũ.");
+  }
+
+  // Chỉ blur sau khi xác nhận danh sách suggest đã đóng.
+  nameInput.blur();
+  await sleep(200);
+  log(before.length
+    ? "Đã đóng ul.search-result bằng Escape trước khi blur ô Tên."
+    : "Không có ul.search-result hiển thị; đã blur ô Tên an toàn.");
+  return true;
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Ô input đã có giá trị thực sự (khác rỗng/khoảng trắng/0 placeholder) chưa?
@@ -583,27 +623,9 @@ async function fillForm(data) {
       } else {
         log(`-> GHI ĐÈ tên khách: giá trị cũ="${existingName}", giá trị mới="${incomingName}".`);
         setNativeValue(el, incomingName);
-        fireFocusBlur(el);
-
-        // Nhanh.vn hiển thị autocomplete khách hàng ngay dưới ô Tên.
-        // Nếu để danh sách này mở, thao tác tiếp theo có thể vô tình chọn
-        // hồ sơ khách cũ (trùng/gần tên), khiến Nhanh tự nạp SĐT và địa chỉ
-        // của người khác vào form. Click ra ngoài tại BODY để đóng suggest,
-        // tuyệt đối không click bất kỳ dòng gợi ý nào.
-        await sleep(150);
-        const outsideTarget = document.body || document.documentElement;
-        if (outsideTarget) {
-          for (const eventName of ["pointerdown", "mousedown", "mouseup", "click"]) {
-            outsideTarget.dispatchEvent(new MouseEvent(eventName, {
-              bubbles: true,
-              cancelable: true,
-              view: window
-            }));
-          }
-        }
-        if (typeof el.blur === "function") el.blur();
-        await sleep(350);
-        log("-> Đã click ra ngoài ô Tên để đóng danh sách suggest khách hàng; không chọn hồ sơ gợi ý.");
+        // Escape khi ô Tên còn focus để đóng ul.search-result. Không click
+        // vào item và không blur khi danh sách còn mở (tránh auto-select dòng đầu).
+        await dismissCustomerAutocomplete(el);
         done.push("tên");
       }
     }
@@ -783,6 +805,22 @@ async function fillForm(data) {
     window.__dsOrderReadyToSave = false;
     throw new Error("Dừng lưu: dữ liệu không có danh sách sản phẩm hợp lệ.");
   }
+  // Chốt an toàn: xác minh SĐT cuối cùng ngay trước khi cho phép lưu.
+  // Nếu autocomplete/hồ sơ cũ ghi đè sau bước nhập, tuyệt đối không lưu đơn.
+  if (!data.preserveCustomerFields && data.phone) {
+    const phoneInput = findByPlaceholder("Điện thoại", "Số điện thoại", "SĐT");
+    const expectedPhone = String(data.phone).replace(/\\D/g, "");
+    const actualPhone = String(phoneInput?.value || "").replace(/\\D/g, "");
+    if (!phoneInput || actualPhone !== expectedPhone) {
+      window.__dsOrderReadyToSave = false;
+      log("CHẶN LƯU ĐƠN: SĐT trên form không khớp template.", {
+        expectedPhone, actualPhone: actualPhone || "(trống)"
+      });
+      throw new Error(`SĐT trên form không khớp template (mong muốn ${expectedPhone}, thực tế ${actualPhone || "(trống)"}); dừng để tránh tạo đơn sai khách.`);
+    }
+    log(`VERIFY SĐT thành công trước khi lưu: ${actualPhone}`);
+  }
+
   window.__dsOrderReadyToSave = true;
 
   // THỨ TỰ webhook: Sản phẩm -> Mã KM -> Chiết khấu -> chờ 4s
