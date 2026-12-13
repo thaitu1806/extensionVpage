@@ -623,9 +623,20 @@ async function fillForm(data) {
       } else {
         log(`-> GHI ĐÈ tên khách: giá trị cũ="${existingName}", giá trị mới="${incomingName}".`);
         setNativeValue(el, incomingName);
-        // Escape khi ô Tên còn focus để đóng ul.search-result. Không click
-        // vào item và không blur khi danh sách còn mở (tránh auto-select dòng đầu).
-        await dismissCustomerAutocomplete(el);
+
+        // Nhanh.vn cần thời gian xử lý tên và cập nhật autocomplete khách hàng.
+        // Thử chờ đủ 3 giây, sau đó chuyển focus thẳng sang ô SĐT (không click
+        // vào bất kỳ dòng suggest nào). Không blur ô Tên ngay sau khi nhập.
+        log("-> Đã nhập tên; chờ 3 giây để Nhanh.vn xử lý autocomplete trước khi chuyển focus sang SĐT...");
+        await sleep(3000);
+        const phoneInputAfterName = findByPlaceholder("Điện thoại", "Số điện thoại", "SĐT");
+        if (phoneInputAfterName) {
+          phoneInputAfterName.focus();
+          await sleep(300);
+          log("-> Đã chuyển focus trực tiếp sang ô SĐT sau 3 giây.");
+        } else {
+          log("CẢNH BÁO: Không tìm thấy ô SĐT để chuyển focus sau khi nhập tên.");
+        }
         done.push("tên");
       }
     }
