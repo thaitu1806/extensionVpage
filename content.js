@@ -657,10 +657,24 @@ async function fillForm(data) {
       }
     }
   }
-  // "Địa chỉ: cũ" nghĩa là giữ nguyên địa chỉ hồ sơ; nếu placeholder còn mặc định,
-  // thử đổi 3 cấp/2 cấp để Nhanh.vn nạp lại đúng cấu trúc đã lưu.
+  // "Địa chỉ: cũ" nghĩa là giữ nguyên địa chỉ hồ sơ, KHÔNG được tiếp tục
+  // tạo/lưu đơn nếu Nhanh.vn vẫn chỉ hiển thị placeholder địa chỉ mặc định.
+  // reloadPreservedCustomerAddress sẽ thử chuyển sang cấp còn lại và chờ API 3 giây.
   if (data.preserveCustomerFields) {
-    await reloadPreservedCustomerAddress();
+    const addressReloaded = await reloadPreservedCustomerAddress();
+    if (!addressReloaded) {
+      window.__dsOrderReadyToSave = false;
+      const addressInput = findAddressRegionInput();
+      const toggle = findTwoLevelToggle();
+      const placeholder = addressInput?.getAttribute("placeholder") || "(không có input)";
+      const mode = toggle?.cb ? (toggle.cb.checked ? "2 cấp" : "3 cấp") : "không xác định";
+      log("CHẶN LƯU ĐƠN: template ghi Địa chỉ: cũ nhưng hồ sơ khách chưa nạp địa chỉ sau khi thử chuyển cấp.", {
+        placeholder,
+        mode,
+        value: addressInput?.value || ""
+      });
+      throw new Error("Địa chỉ khách ghi 'cũ' nhưng Nhanh.vn chưa nạp được địa chỉ hồ sơ (vẫn là placeholder mặc định). Đã dừng lưu để tránh tạo đơn thiếu địa chỉ.");
+    }
   }
 
   // Chỉ tra cứu/chọn lại địa giới khi khác dữ liệu đang có.
@@ -1375,23 +1389,27 @@ async function reloadPreservedCustomerAddress() {
   const alternateMode = !originalMode;
   log(`Địa chỉ cũ chưa load; thử chuyển từ chế độ ${originalMode ? "2 cấp" : "3 cấp"} sang ${alternateMode ? "2 cấp" : "3 cấp"} để Nhanh.vn nạp lại hồ sơ.`);
 
-  if (await setTwoLevelAddress(alternateMode)) {
+  const switched = await setTwoLevelAddress(alternateMode);
+  if (switched) {
+    log(`Đã chuyển sang chế độ ${alternateMode ? "2 cấp" : "3 cấp"}; chờ 3 giây để Nhanh.vn gọi API nạp lại địa chỉ hồ sơ...`);
     await sleep(3000);
     const refreshed = findAddressRegionInput();
     if (refreshed && !isGenericAddressRegionPlaceholder(refreshed)) {
       log(`Đã nạp được địa chỉ cũ sau khi chuyển sang ${alternateMode ? "2 cấp" : "3 cấp"}: "${getRegionDisplayText(refreshed)}". Giữ nguyên dữ liệu hồ sơ.`);
       return true;
     }
+    log(`Sau 3 giây ở chế độ ${alternateMode ? "2 cấp" : "3 cấp"}, địa chỉ vẫn là placeholder mặc định.`);
   }
 
-  log('Đổi sang cấp địa chỉ còn lại nhưng dữ liệu vẫn chưa nạp; khôi phục chế độ ban đầu và thử chờ thêm.');
-  await setTwoLevelAddress(originalMode);
-  await sleep(3000);
+  // Thử lại chế độ ban đầu như phương án cuối; không được coi placeholder là địa chỉ hợp lệ.
+  log('Cấp thay thế chưa nạp được địa chỉ; khôi phục chế độ ban đầu và chờ API thêm 3 giây.');
+  const restoredMode = await setTwoLevelAddress(originalMode);
+  if (restoredMode) await sleep(3000);
   const restored = findAddressRegionInput();
   const loaded = !!restored && !isGenericAddressRegionPlaceholder(restored);
   log(loaded
     ? `Địa chỉ cũ đã nạp sau khi khôi phục chế độ ${originalMode ? "2 cấp" : "3 cấp"}: "${getRegionDisplayText(restored)}".`
-    : 'Cả hai chế độ đều chưa hiển thị địa chỉ hồ sơ; không tự điền địa chỉ khác để tránh ghi đè sai.');
+    : 'Cả hai chế độ đều chưa hiển thị địa chỉ hồ sơ; tuyệt đối không tiếp tục lưu đơn thiếu địa chỉ.');
   return loaded;
 }
 
