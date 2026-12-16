@@ -560,6 +560,7 @@ async function clickSaveButton(timeout = 45000) {
 
 async function fillForm(data) {
   window.__dsOrderReadyToSave = false;
+  window.__dsShippingFeeExpected = null;
   log("FILL_FORM nhận dữ liệu:", JSON.stringify(data));
 
   // Chỉ xử lý ở frame tạo đơn. Trang chat sẽ bị bỏ qua để không điền nhầm.
