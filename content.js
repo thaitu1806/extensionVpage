@@ -538,6 +538,10 @@ async function clickSaveButton(timeout = 45000) {
         lastState = state;
       }
       if (!disabled) {
+        if (!(await verifyShippingFeeBeforeSave())) {
+          log("CHẶN LƯU ĐƠN: phí ship đã thay đổi sau xác minh; không click nút Lưu.");
+          return false;
+        }
         log("Webhook auto-save: click nút Lưu:", (button.innerText || button.textContent || "").trim());
         button.click();
         log("Webhook auto-save: đã click Lưu; chờ đúng 3 giây rồi kết thúc lên đơn tự động.");
@@ -907,18 +911,13 @@ async function fillForm(data) {
 
   // 3) Phí ship: CHỈ set sau khi hãng vận chuyển (carrier) đã load.
   if (data.shippingFee !== undefined && data.shippingFee !== null && data.shippingFee !== "") {
-    log("Chờ hãng vận chuyển (carrier) load...");
-    const carrierReady = await waitForCarrier(8000);
-    log("Carrier sẵn sàng =", carrierReady);
-    const el = findShippingFeeInput();
-    log("Tìm ô 'Phí ship':", el ? "OK" : "KHÔNG THẤY");
-    if (el && carrierReady) {
-      const okFee = await setNumericByPaste(el, data.shippingFee);
-      log(`-> set phí ship ${data.shippingFee} = ${okFee}`);
-      if (okFee) done.push("phí ship");
-    } else if (!carrierReady) {
-      log("-> carrier chưa load -> BỎ QUA phí ship (để hệ thống tự tính).");
+    const okFee = await setShippingFeeWithRetry(data.shippingFee);
+    if (!okFee) {
+      window.__dsOrderReadyToSave = false;
+      throw new Error(`Không thể xác minh phí ship ${data.shippingFee} sau 3 lần nhập; đã chặn lưu đơn để tránh sai tổng tiền.`);
     }
+    window.__dsShippingFeeExpected = Number(data.shippingFee);
+    done.push("phí ship");
   }
 
   // Chờ thêm 4 giây sau khi nhập phí ship để mọi tính toán hoàn tất trước khi Lưu.
@@ -1335,6 +1334,102 @@ async function waitForCarrier(timeout = 8000) {
     await sleep(300);
   }
   return !!document.querySelector("img.image_carrier");
+}
+
+// Chờ input phí ship có giá trị và giữ nguyên liên tục; logo carrier đơn thuần chưa đủ.
+async function waitForShippingFeeStable(timeout = 12000, stableMs = 1800) {
+  const started = Date.now();
+  let lastValue = null;
+  let stableSince = 0;
+  while (Date.now() - started < timeout) {
+    const input = findShippingFeeInput();
+    const value = input ? String(input.value || "").trim() : "";
+    if (input && value !== "") {
+      if (value === lastValue) {
+        if (!stableSince) stableSince = Date.now();
+        if (Date.now() - stableSince >= stableMs) {
+          log(`Phí ship mặc định ổn định ${stableMs}ms: "${value}".`);
+          return true;
+        }
+      } else {
+        lastValue = value;
+        stableSince = 0;
+      }
+    } else {
+      lastValue = null;
+      stableSince = 0;
+    }
+    await sleep(300);
+  }
+  log("Hết thời gian chờ phí ship ổn định.", {
+    value: findShippingFeeInput()?.value || "(trống)"
+  });
+  return false;
+}
+
+// Nhập phí ship tối đa 3 lần (lần đầu + 2 retry), xác minh sau mỗi lần.
+async function setShippingFeeWithRetry(target) {
+  const expected = Number(target);
+  if (!Number.isFinite(expected) || expected < 0) {
+    log("CHẶN LƯU ĐƠN: phí ship không phải số hợp lệ.", target);
+    return false;
+  }
+
+  log("Chờ hãng vận chuyển và phí mặc định load hoàn tất...");
+  const carrierReady = await waitForCarrier(12000);
+  if (!carrierReady) {
+    log("CHẶN LƯU ĐƠN: không xác nhận được hãng vận chuyển.");
+    return false;
+  }
+  if (!(await waitForShippingFeeStable())) {
+    log("CHẶN LƯU ĐƠN: phí ship mặc định chưa ổn định.");
+    return false;
+  }
+
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    if (attempt > 1) {
+      log(`Phí ship sai; chuẩn bị Retry ${attempt - 1}/2, chờ form ổn định lại...`);
+      if (!(await waitForShippingFeeStable(10000, 1200))) break;
+    }
+
+    // Tìm lại input ở mỗi lần vì Nhanh.vn có thể render lại component.
+    const input = findShippingFeeInput();
+    if (!input) {
+      log(`Retry phí ship ${attempt}/3: không tìm thấy input.`);
+      continue;
+    }
+
+    log(`Nhập phí ship lần ${attempt}/3: mong muốn=${expected}, trước nhập="${input.value}".`);
+    await setNumericByPaste(input, expected);
+    await sleep(1200);
+
+    let currentInput = findShippingFeeInput();
+    let actual = currentInput ? readNumber(currentInput.value) : NaN;
+    log(`Xác minh phí ship lần ${attempt}/3: mong muốn=${expected}, thực tế=${actual}.`);
+
+    // Chờ event/API bất đồng bộ có cơ hội cập nhật lại input rồi xác minh lần nữa.
+    await sleep(1800);
+    currentInput = findShippingFeeInput();
+    actual = currentInput ? readNumber(currentInput.value) : NaN;
+    log(`Xác minh ổn định sau nhập lần ${attempt}/3: mong muốn=${expected}, thực tế=${actual}.`);
+    if (actual === expected) return true;
+  }
+
+  log(`CHẶN LƯU ĐƠN: phí ship vẫn không đúng sau 3 lần nhập. Mong muốn=${expected}, thực tế=${findShippingFeeInput()?.value || "(không có input)"}.`);
+  return false;
+}
+
+// Kiểm tra lại ngay tại thời điểm chuẩn bị click Lưu, phòng trường hợp API ghi đè muộn.
+async function verifyShippingFeeBeforeSave() {
+  const expected = Number(window.__dsShippingFeeExpected);
+  if (!Number.isFinite(expected)) return true;
+  await sleep(700);
+  const input = findShippingFeeInput();
+  const actual = input ? readNumber(input.value) : NaN;
+  const valid = actual === expected;
+  log(`VERIFY phí ship trước Lưu: mong muốn=${expected}, thực tế=${actual}, hợp lệ=${valid}.`);
+  if (!valid) window.__dsOrderReadyToSave = false;
+  return valid;
 }
 
 // Ô "Phí ship báo khách" - placeholder rỗng, text nằm trong <label>.
