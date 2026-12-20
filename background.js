@@ -552,10 +552,12 @@ function parseOrderConfirmation(text, preferLastFields = false) {
   const name = grab("Tên người nhận:", STOPS);
   const phoneRaw = grab("Số điện thoại:", STOPS);
   const addressRaw = grab("Địa chỉ:", STOPS);
-  // Chỉ giữ nguyên hồ sơ khách khi CẢ SĐT và địa chỉ đều ghi "cũ".
-  const preserveCustomerFields = /^cũ$/i.test(phoneRaw.trim()) && /^cũ$/i.test(addressRaw.trim());
-  const phone = preserveCustomerFields ? "" : (phoneRaw.match(/\d[\d\s.]{7,}/) || [""])[0].replace(/[^\d]/g, "");
-  let fullAddress = cleanAddress(preserveCustomerFields ? "" : addressRaw);
+  // Nhận diện độc lập hai placeholder để một trường "cũ" không làm mất trường mới.
+  const preservePhone = /^cũ$/i.test(phoneRaw.trim());
+  const preserveAddress = /^cũ$/i.test(addressRaw.trim());
+  const preserveCustomerFields = preservePhone && preserveAddress;
+  const phone = preservePhone ? "" : (phoneRaw.match(/\d[\d\s.]{7,}/) || [""])[0].replace(/[^\d]/g, "");
+  let fullAddress = cleanAddress(preserveAddress ? "" : addressRaw);
   // Bỏ SĐT bị lặp (có thể ở đầu hoặc giữa).
   if (phone) {
     fullAddress = fullAddress.replace(new RegExp(phone, "g"), " ");
@@ -599,6 +601,8 @@ function parseOrderConfirmation(text, preferLastFields = false) {
     address,
     addressRegion,
     preserveCustomerFields,
+    preservePhone,
+    preserveAddress,
     products,
     shippingFee,
     discount,
@@ -1344,7 +1348,12 @@ async function runFill(tabId, options = {}) {
   // Chuẩn hóa địa chỉ: THỬ JS TRƯỚC; nếu thiếu/không rõ địa giới thì dùng DeepSeek.
   // Gemini chỉ là phương án dự phòng ở content.js khi không tìm/chọn được địa giới
   // hoặc placeholder sau khi chọn không đúng số cấp.
-  if (addressNeedsAI(extracted)) {
+  if (extracted.preserveAddress) {
+    extracted.address = "";
+    extracted.addressRegion = "";
+    extracted.addressRegion2 = "";
+    blog('Template ghi "Địa chỉ: cũ" -> bỏ qua DeepSeek/Gemini; content.js sẽ switch checkbox để load địa chỉ hồ sơ.');
+  } else if (addressNeedsAI(extracted)) {
     const rawAddr = [extracted.address, extracted.addressRegion].filter(Boolean).join(", ");
     blog("Địa chỉ chưa chuẩn -> gọi DeepSeek chuẩn hóa:", rawAddr);
     try {
@@ -1385,7 +1394,7 @@ async function runFill(tabId, options = {}) {
 
   // Gemini fallback sớm: nếu DeepSeek/JS vẫn thiếu MỘT TRONG HAI cấp địa giới,
   // tận dụng cơ chế Gemini dùng chung hiện có để chuẩn hóa cả addressRegion và addressRegion2.
-  if (!String(extracted.addressRegion || "").trim() || !String(extracted.addressRegion2 || "").trim()) {
+  if (!extracted.preserveAddress && (!String(extracted.addressRegion || "").trim() || !String(extracted.addressRegion2 || "").trim())) {
     const geminiRawAddress = [extracted.address, extracted.addressRegion].filter(Boolean).join(", ");
     blog("Thiếu addressRegion/addressRegion2 -> gọi Gemini fallback chuẩn hóa:", geminiRawAddress);
     try {
