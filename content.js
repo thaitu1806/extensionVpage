@@ -1465,35 +1465,67 @@ function isGenericAddressRegionPlaceholder(input) {
 }
 
 async function reloadPreservedCustomerAddress() {
-  const input = findAddressRegionInput();
+  let input = findAddressRegionInput();
   if (!input) {
     log('Địa chỉ cũ: KHÔNG tìm thấy input trong app-location-danymic; không thể kiểm tra trạng thái load.');
     return false;
   }
-  log('Địa chỉ cũ: trạng thái input trước khi switch:', {
+
+  log('Địa chỉ cũ: trạng thái input trước khi kích hoạt:', {
     placeholder: input.getAttribute("placeholder") || "",
     value: input.value || "",
-    display: getRegionDisplayText(input)
+    display: getRegionDisplayText(input),
+    visible: input.getClientRects().length > 0
   });
   if (!isGenericAddressRegionPlaceholder(input)) {
     log(`Địa chỉ cũ đã được Nhanh.vn nạp: "${getRegionDisplayText(input)}"; giữ nguyên, không switch/tra cứu/ghi đè.`);
     return true;
   }
 
+  // Nhanh.vn chỉ khởi tạo/hiển thị phần chọn địa chỉ và toggle cấp sau khi
+  // người dùng tương tác với ô địa chỉ. Vì vậy phải click thật vào input trước,
+  // không chỉ tìm checkbox trong DOM rồi click toggle ngay.
+  log('Địa chỉ cũ: input vẫn placeholder -> focus và CLICK THẬT vào ô địa chỉ để kích hoạt component trước khi switch cấp.');
+  try {
+    input.scrollIntoView({ block: "center", inline: "center" });
+    input.focus();
+    await sleep(150);
+    await realClick(input);
+  } catch (e) {
+    log('Địa chỉ cũ: lỗi khi click kích hoạt ô địa chỉ:', e?.message || String(e));
+  }
+  await sleep(900);
+
+  // Click input có thể làm Angular render lại app-location-danymic; luôn lấy
+  // lại node input và checkbox sau khi component đã được kích hoạt.
+  input = findAddressRegionInput();
+  log('Địa chỉ cũ: sau click input:', {
+    inputFound: !!input,
+    placeholder: input?.getAttribute("placeholder") || "",
+    value: input?.value || "",
+    display: getRegionDisplayText(input),
+    suggestions: getRegionSuggestionItems().length
+  });
+  if (input && !isGenericAddressRegionPlaceholder(input)) {
+    log(`Địa chỉ cũ đã được Nhanh.vn nạp sau khi click ô địa chỉ: "${getRegionDisplayText(input)}"; giữ nguyên.`);
+    return true;
+  }
+
   const toggle = findTwoLevelToggle();
   if (!toggle?.cb) {
-    log('Địa chỉ cũ: input vẫn placeholder nhưng KHÔNG tìm thấy checkbox "Địa chỉ 2 cấp" trong DOM.', {
+    log('Địa chỉ cũ: sau khi click ô địa chỉ, vẫn không tìm thấy checkbox "Địa chỉ 2 cấp".', {
       addressComponent: !!document.querySelector("app-location-danymic"),
       checkboxes: Array.from(document.querySelectorAll("app-location-danymic input[type='checkbox'], app-location-danymic input.form-check-input"))
-        .map(cb => ({ checked: !!cb.checked, className: cb.className, parentText: textOf(cb.parentElement).slice(0, 100) }))
+        .map(cb => ({ checked: !!cb.checked, className: cb.className, visible: cb.getClientRects().length > 0, parentText: textOf(cb.parentElement).slice(0, 160) })),
+      componentText: textOf(document.querySelector("app-location-danymic")).slice(0, 500)
     });
     return false;
   }
-  log('Địa chỉ cũ: tìm thấy checkbox switch:', {
+  log('Địa chỉ cũ: tìm thấy checkbox switch sau khi click input:', {
     checked: !!toggle.cb.checked,
     className: toggle.cb.className,
     clickTarget: toggle.clickEl?.tagName || "",
-    clickText: textOf(toggle.clickEl).slice(0, 80),
+    clickText: textOf(toggle.clickEl).slice(0, 100),
     source: toggle.source || ""
   });
 
@@ -1513,7 +1545,6 @@ async function reloadPreservedCustomerAddress() {
     log(`Sau 3 giây ở chế độ ${alternateMode ? "2 cấp" : "3 cấp"}, địa chỉ vẫn là placeholder mặc định.`);
   }
 
-  // Thử lại chế độ ban đầu như phương án cuối; không được coi placeholder là địa chỉ hợp lệ.
   log('Cấp thay thế chưa nạp được địa chỉ; khôi phục chế độ ban đầu và chờ API thêm 3 giây.');
   const restoredMode = await setTwoLevelAddress(originalMode);
   if (restoredMode) await sleep(3000);
