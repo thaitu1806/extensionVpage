@@ -1467,19 +1467,35 @@ function isGenericAddressRegionPlaceholder(input) {
 async function reloadPreservedCustomerAddress() {
   const input = findAddressRegionInput();
   if (!input) {
-    log('Địa chỉ được yêu cầu giữ nguyên nhưng không tìm thấy ô địa giới.');
+    log('Địa chỉ cũ: KHÔNG tìm thấy input trong app-location-danymic; không thể kiểm tra trạng thái load.');
     return false;
   }
+  log('Địa chỉ cũ: trạng thái input trước khi switch:', {
+    placeholder: input.getAttribute("placeholder") || "",
+    value: input.value || "",
+    display: getRegionDisplayText(input)
+  });
   if (!isGenericAddressRegionPlaceholder(input)) {
-    log(`Địa chỉ cũ đã được Nhanh.vn nạp: "${getRegionDisplayText(input)}"; giữ nguyên, không tra cứu/ghi đè.`);
+    log(`Địa chỉ cũ đã được Nhanh.vn nạp: "${getRegionDisplayText(input)}"; giữ nguyên, không switch/tra cứu/ghi đè.`);
     return true;
   }
 
   const toggle = findTwoLevelToggle();
   if (!toggle?.cb) {
-    log('Địa chỉ cũ chưa được nạp (placeholder mặc định) và không tìm thấy toggle Địa chỉ 2 cấp.');
+    log('Địa chỉ cũ: input vẫn placeholder nhưng KHÔNG tìm thấy checkbox "Địa chỉ 2 cấp" trong DOM.', {
+      addressComponent: !!document.querySelector("app-location-danymic"),
+      checkboxes: Array.from(document.querySelectorAll("app-location-danymic input[type='checkbox'], app-location-danymic input.form-check-input"))
+        .map(cb => ({ checked: !!cb.checked, className: cb.className, parentText: textOf(cb.parentElement).slice(0, 100) }))
+    });
     return false;
   }
+  log('Địa chỉ cũ: tìm thấy checkbox switch:', {
+    checked: !!toggle.cb.checked,
+    className: toggle.cb.className,
+    clickTarget: toggle.clickEl?.tagName || "",
+    clickText: textOf(toggle.clickEl).slice(0, 80),
+    source: toggle.source || ""
+  });
 
   const originalMode = !!toggle.cb.checked;
   const alternateMode = !originalMode;
@@ -1904,26 +1920,47 @@ async function waitStableSuggestions(timeout = 8000) {
   return getRegionSuggestionItems();
 }
 
-// Tìm toggle "Địa chỉ 2 cấp": checkbox + label click được.
+// Tìm đúng checkbox "Địa chỉ 2 cấp". Angular có thể đặt label và
+// input.form-check-input ở hai nhánh DOM khác nhau, vì vậy không giả định
+// checkbox phải nằm bên trong label hoặc .group_header.
 function findTwoLevelToggle() {
-  // Tìm theo text "Địa chỉ 2 cấp" cả khi checkbox nằm ngoài label trong Angular.
-  const roots = Array.from(document.querySelectorAll("app-location-danymic, app-checkbox, label, .group_header, .form-group"));
-  for (const root of roots) {
-    if (!/địa chỉ 2 cấp/i.test(textOf(root))) continue;
-    const cb = root.matches("input[type='checkbox']")
-      ? root
-      : root.querySelector("input[type='checkbox']")
-        || root.parentElement?.querySelector("input[type='checkbox']")
-        || root.closest("app-checkbox")?.querySelector("input[type='checkbox']");
-    if (!cb) continue;
-    const clickEl = cb.closest("label") || root.querySelector("label") || root.closest("label") || cb.parentElement || root;
-    return { cb, clickEl };
+  const candidates = Array.from(document.querySelectorAll(
+    "app-location-danymic input[type='checkbox'], app-location-danymic input.form-check-input, app-checkbox input[type='checkbox'], input[type='checkbox'].form-check-input"
+  )).filter(cb => cb.isConnected && cb.getClientRects().length > 0 && !cb.disabled);
+
+  for (const cb of candidates) {
+    let node = cb;
+    for (let depth = 0; node && depth < 6; depth++, node = node.parentElement) {
+      const labelText = textOf(node);
+      if (!/địa chỉ\s*2\s*cấp/i.test(labelText)) continue;
+
+      const explicitLabel = cb.id
+        ? document.querySelector(`label[for="${CSS.escape(cb.id)}"]`)
+        : null;
+      const clickEl = explicitLabel
+        || cb.closest("label")
+        || node.querySelector("label")
+        || cb.closest(".form-check")
+        || cb.parentElement
+        || cb;
+      return { cb, clickEl, source: node.tagName.toLowerCase() };
+    }
   }
-  // Fallback có giới hạn trong component địa chỉ, không chọn checkbox bất kỳ của form.
+
+  // Fallback: tìm text hiển thị trong component địa chỉ rồi lấy checkbox
+  // gần nhất trong cùng component; không đụng checkbox khác của form.
   const component = document.querySelector("app-location-danymic");
-  if (component && /địa chỉ 2 cấp/i.test(textOf(component))) {
-    const cb = component.querySelector("input[type='checkbox']");
-    if (cb) return { cb, clickEl: cb.closest("label") || cb.parentElement || cb };
+  if (component) {
+    const textNodes = Array.from(component.querySelectorAll("label, span, div, p"))
+      .filter(el => /địa chỉ\s*2\s*cấp/i.test(textOf(el)) && textOf(el).length < 80);
+    for (const label of textNodes) {
+      const wrap = label.closest(".form-check, .form-group, .group_header") || label.parentElement;
+      const cb = wrap?.querySelector("input[type='checkbox'], input.form-check-input")
+        || wrap?.parentElement?.querySelector("input[type='checkbox'], input.form-check-input");
+      if (cb && cb.getClientRects().length > 0) {
+        return { cb, clickEl: label.closest("label") || label, source: "text-fallback" };
+      }
+    }
   }
   return null;
 }
@@ -1943,20 +1980,34 @@ async function setTwoLevelAddress(desiredOn) {
     return true;
   }
 
-  // Click THẬT để đổi trạng thái; thử label rồi checkbox, tối đa 3 lần.
-  const targets = [t.clickEl, t.cb, t.clickEl].filter(Boolean);
+  // Click thật vào label/checkbox; nếu debugger click không làm Angular đổi
+  // trạng thái thì dùng click() trực tiếp trên checkbox làm phương án dự phòng.
+  const targets = [t.clickEl, t.cb].filter((el, i, arr) => el && arr.indexOf(el) === i);
   for (let i = 0; i < targets.length; i++) {
-    log(`setTwoLevelAddress: click THẬT lần ${i + 1} để ${desiredOn ? "BẬT" : "TẮT"}.`);
+    log(`setTwoLevelAddress: click thật lần ${i + 1} (${targets[i].tagName}) để ${desiredOn ? "BẬT" : "TẮT"}.`);
     await realClick(targets[i]);
-    await sleep(700);
-    const t2 = findTwoLevelToggle();
-    if (t2 && t2.cb && t2.cb.checked === desiredOn) {
-      log(`setTwoLevelAddress: ✅ đã ${desiredOn ? "BẬT" : "TẮT"}.`);
+    await sleep(500);
+    let t2 = findTwoLevelToggle();
+    if (t2?.cb && t2.cb.checked === desiredOn) {
+      log(`setTwoLevelAddress: ✅ đã ${desiredOn ? "BẬT" : "TẮT"} bằng click thật.`);
       return true;
     }
   }
 
-  log(`setTwoLevelAddress: ❌ chưa đặt được về ${desiredOn ? "BẬT" : "TẮT"}.`);
+  // Fallback click DOM (Angular checkbox vẫn nhận click/change event).
+  let current = findTwoLevelToggle();
+  if (current?.cb && current.cb.checked !== desiredOn) {
+    log(`setTwoLevelAddress: fallback checkbox.click() để ${desiredOn ? "BẬT" : "TẮT"}.`);
+    current.cb.click();
+    await sleep(500);
+    current = findTwoLevelToggle();
+    if (current?.cb && current.cb.checked === desiredOn) {
+      log(`setTwoLevelAddress: ✅ đã ${desiredOn ? "BẬT" : "TẮT"} bằng checkbox.click().`);
+      return true;
+    }
+  }
+
+  log(`setTwoLevelAddress: ❌ không đổi được trạng thái; hiện tại=${current?.cb ? current.cb.checked : "checkbox-missing"}, mong muốn=${desiredOn}.`);
   return false;
 }
 
