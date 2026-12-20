@@ -3162,7 +3162,11 @@ async function runAutoOrderForScanItem(item, cfg, reason = "sau khi gửi Telegr
 
   // Dedupe riêng cho thao tác tạo đơn, tách biệt với fingerprint chống gửi Telegram.
   // Nếu trước đó chỉ gửi Telegram mà chưa chạy được AutoOrder, lần quét sau vẫn được phép thử.
-  const orderKey = `autoOrder:${target}:${item.fingerprintKey || item.kind}`;
+  // Khóa theo từng tin template, không khóa vĩnh viễn theo fingerprint nội dung đơn.
+  // Khách có thể đặt lại cùng sản phẩm/số lượng/địa chỉ ở một tin nhắn mới.
+  // messageId giữ dedupe qua các chu kỳ quét nhưng cho phép đơn mới có nội dung giống đơn cũ.
+  const templateIdentity = String(item.templateMessageId || "").trim() || item.fingerprintKey || item.kind;
+  const orderKey = `autoOrder:${target}:${templateIdentity}`;
   const state = await chrome.storage.local.get({ autoOrderProcessed: {} });
   const processed = state.autoOrderProcessed || {};
   if (processed[orderKey] && Date.now() - processed[orderKey] <= 30 * 86400000) {
@@ -3628,13 +3632,12 @@ async function runScanCycle() {
     // 5) Lấy template SHOP trong N tin gần nhất. Chỉ lấy khi template là tín hiệu mới nhất.
     // Parse chính xác raw text của template đã được xác định trong cùng lượt đọc.
     // Không gọi extractor cũ lần hai vì có thể trả về nội dung khác/thiếu tin.
-    const orderText = latestOrderSignal === "template"
-      ? String(recentMessages.slice().reverse().find((m) =>
-          m?.role === "shop" && (
-            isOrderTemplateMessage(m.text || "")
-          )
-        )?.text || "")
-      : "";
+    const orderTemplateMessage = latestOrderSignal === "template"
+      ? recentMessages.slice().reverse().find((m) =>
+          m?.role === "shop" && isOrderTemplateMessage(m.text || "")
+        )
+      : null;
+    const orderText = String(orderTemplateMessage?.text || "");
     if (!orderText) {
       blog(`[SCAN DEBUG] "${conv.name}" orderText rỗng; chuyển sang kiểm tra fallback contact.`);
       // Nếu 3 tin gần nhất chưa có template chốt đơn và cũng chưa có tracking,
@@ -3730,6 +3733,8 @@ async function runScanCycle() {
       kind: "order",
       key: "order:" + (conv.id || conv.name || phone || Date.now()),
       fingerprintKey: buildOrderFingerprint(parsed),
+      // ID của đúng bubble template đang được xử lý: phân biệt hai lần đặt cùng một đơn hàng.
+      templateMessageId: orderTemplateMessage?.messageId || "",
       text,
       markup,
       phone,
