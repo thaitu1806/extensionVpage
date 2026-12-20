@@ -606,8 +606,8 @@ async function fillForm(data) {
 
   const done = [];
 
-  if (data.preserveCustomerFields) {
-    log('-> GIỮ nguyên SĐT và địa chỉ hồ sơ vì template ghi SĐT: cũ và Địa chỉ: cũ.');
+  if (data.preservePhone || data.preserveAddress || data.preserveCustomerFields) {
+    log(`-> Giữ trường hồ sơ theo template: preservePhone=${!!data.preservePhone}, preserveAddress=${!!data.preserveAddress}.`);
   }
   if (!data.preserveCustomerFields && data.name) {
     const el = findByPlaceholder("Tên");
@@ -646,7 +646,7 @@ async function fillForm(data) {
       }
     }
   }
-  if (!data.preserveCustomerFields && data.phone) {
+  if (!data.preservePhone && !data.preserveCustomerFields && data.phone) {
     const el = findByPlaceholder("Điện thoại", "Số điện thoại", "SĐT");
     log("Tìm ô 'Điện thoại':", el ? "OK" : "KHÔNG THẤY");
     if (el) {
@@ -665,7 +665,7 @@ async function fillForm(data) {
   // "Địa chỉ: cũ" nghĩa là giữ nguyên địa chỉ hồ sơ, KHÔNG được tiếp tục
   // tạo/lưu đơn nếu Nhanh.vn vẫn chỉ hiển thị placeholder địa chỉ mặc định.
   // reloadPreservedCustomerAddress sẽ thử chuyển sang cấp còn lại và chờ API 3 giây.
-  if (data.preserveCustomerFields) {
+  if (data.preserveAddress || data.preserveCustomerFields) {
     const addressReloaded = await reloadPreservedCustomerAddress();
     if (!addressReloaded) {
       window.__dsOrderReadyToSave = false;
@@ -683,7 +683,7 @@ async function fillForm(data) {
   }
 
   // Chỉ tra cứu/chọn lại địa giới khi khác dữ liệu đang có.
-  if (!data.preserveCustomerFields && (data.addressRegion || data.addressRegion2 || data.address)) {
+  if (!data.preserveAddress && !data.preserveCustomerFields && (data.addressRegion || data.addressRegion2 || data.address)) {
     const regionInput = findAddressRegionInput();
     const currentRegion = getRegionDisplayText(regionInput);
     if (data.addressRegion && sameRegionSelection(currentRegion, data.addressRegion)) {
@@ -791,7 +791,7 @@ async function fillForm(data) {
   }
 
   // Chỉ cập nhật địa chỉ chi tiết khi nội dung thực sự khác.
-  if (!data.preserveCustomerFields && data.address) {
+  if (!data.preserveAddress && !data.preserveCustomerFields && data.address) {
     const el = findAddressDetailInput();
     log("Tìm ô 'Địa chỉ chi tiết':", el ? "OK" : "KHÔNG THẤY");
     if (el) {
@@ -837,7 +837,7 @@ async function fillForm(data) {
   }
   // Chốt an toàn: xác minh SĐT cuối cùng ngay trước khi cho phép lưu.
   // Nếu autocomplete/hồ sơ cũ ghi đè sau bước nhập, tuyệt đối không lưu đơn.
-  if (!data.preserveCustomerFields && data.phone) {
+  if (!data.preservePhone && !data.preserveCustomerFields && data.phone) {
     const phoneInput = findByPlaceholder("Điện thoại", "Số điện thoại", "SĐT");
     const expectedPhone = String(data.phone).replace(/\\D/g, "");
     const actualPhone = String(phoneInput?.value || "").replace(/\\D/g, "");
