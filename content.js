@@ -144,43 +144,44 @@ function fireFocusBlur(el) {
   el.dispatchEvent(new Event("blur", { bubbles: true }));
 }
 
-// Đóng autocomplete khách hàng bằng Escape khi ô Tên vẫn đang focus.
-// Không blur trước vì một số component Nhanh.vn có thể chọn item đầu tiên
-// trong ul.search-result khi input mất focus.
+// Đóng autocomplete khách hàng bằng cách click thật sang ô SĐT.
+// Trên form Nhanh.vn, Escape không đóng ổn định; click sang ô SĐT mới
+// đóng dropdown. Không click vào bất kỳ suggestion nào để tránh chọn nhầm hồ sơ.
 async function dismissCustomerAutocomplete(nameInput) {
-  await sleep(250); // chờ debounce tìm kiếm và danh sách suggest render
+  await sleep(300); // chờ debounce tìm kiếm và danh sách suggest render
   const results = () => Array.from(document.querySelectorAll("ul.search-result"))
     .filter(el => el.isConnected && el.getClientRects().length > 0
       && getComputedStyle(el).visibility !== "hidden"
       && getComputedStyle(el).display !== "none");
 
   const before = results();
-  if (before.length) {
-    for (const type of ["keydown", "keyup"]) {
-      nameInput.dispatchEvent(new KeyboardEvent(type, {
-        key: "Escape", code: "Escape", keyCode: 27, which: 27,
-        bubbles: true, cancelable: true
-      }));
-    }
-    await sleep(200);
+  const phoneInput = findByPlaceholder("Điện thoại", "Số điện thoại", "SĐT");
+  if (!phoneInput) {
+    log("CHẶN điền đơn: không tìm thấy ô SĐT để đóng autocomplete khách hàng an toàn.", {
+      lists: before.length
+    });
+    throw new Error("Không tìm thấy ô SĐT để đóng danh sách khách hàng; dừng để tránh chọn nhầm hồ sơ.");
   }
 
-  const stillOpen = results();
-  if (stillOpen.length) {
-    log("CHẶN điền đơn: autocomplete khách hàng vẫn mở sau Escape.", {
-      lists: stillOpen.length,
-      items: stillOpen.flatMap(list => Array.from(list.querySelectorAll("li"))
+  // Click thật trực tiếp vào ô SĐT theo đúng thao tác người dùng đã xác nhận.
+  // Không blur()/Escape trước vì Nhanh.vn có thể vẫn giữ dropdown hoặc chọn item.
+  log(`Autocomplete khách hàng: click thật sang ô SĐT để đóng dropdown (đang mở=${before.length > 0}).`);
+  await realClick(phoneInput);
+  await sleep(350);
+
+  const after = results();
+  if (after.length) {
+    log("CHẶN điền đơn: autocomplete khách hàng vẫn mở sau khi click ô SĐT.", {
+      lists: after.length,
+      items: after.flatMap(list => Array.from(list.querySelectorAll("li"))
         .map(li => textOf(li))).slice(0, 10)
     });
-    throw new Error("Danh sách suggest khách hàng chưa đóng; dừng để tránh chọn nhầm hồ sơ khách cũ.");
+    throw new Error("Danh sách khách hàng chưa đóng sau khi click ô SĐT; dừng để tránh chọn nhầm hồ sơ cũ.");
   }
 
-  // Chỉ blur sau khi xác nhận danh sách suggest đã đóng.
-  nameInput.blur();
-  await sleep(200);
   log(before.length
-    ? "Đã đóng ul.search-result bằng Escape trước khi blur ô Tên."
-    : "Không có ul.search-result hiển thị; đã blur ô Tên an toàn.");
+    ? "Đã đóng autocomplete khách hàng bằng click thật sang ô SĐT."
+    : "Không có autocomplete khách hàng hiển thị; đã click sang ô SĐT.");
   return true;
 }
 
