@@ -797,21 +797,13 @@ async function fillForm(data) {
       }
 
       if (verified) {
-        // Chốt trạng thái toggle theo CẤU TRÚC ĐỊA GIỚI THỰC TẾ đã chọn,
-        // không theo trạng thái còn sót từ fallback/lần tạo đơn trước:
-        // 3 cấp => tắt "Địa chỉ 2 cấp"; 2 cấp => bật.
+        // Toggle đã được đặt đúng chế độ TRƯỚC khi tìm kiếm trong fillAddressRegion().
+        // Khi Nhanh.vn đã nhận và xác minh lựa chọn địa giới thành công thì giữ nguyên
+        // trạng thái đó; không thao tác toggle lần nữa vì component có thể đã render lại.
         const selectedParts = String(verifiedRegion || getRegionDisplayText(findAddressRegionInput()) || "")
           .split(/[,，]/).map(part => part.trim()).filter(Boolean);
-        const selectedIsTwoLevel = selectedParts.length === 2;
-        const toggleSynced = await setTwoLevelAddress(selectedIsTwoLevel);
-        const finalToggle = findTwoLevelToggle();
-        const toggleVerified = !!finalToggle?.cb && finalToggle.cb.checked === selectedIsTwoLevel;
-        log(`Đồng bộ toggle theo địa giới cuối: sốCấp=${selectedParts.length}, mongMuốn2Cấp=${selectedIsTwoLevel}, thaoTác=${toggleSynced}, xácMinh=${toggleVerified}.`);
-        if (!toggleVerified) {
-          window.__dsOrderReadyToSave = false;
-          throw new Error(`Không đồng bộ được toggle Địa chỉ 2 cấp theo địa giới ${selectedParts.length} cấp; dừng để tránh lưu sai cấu trúc địa chỉ.`);
-        }
-        done.push(selectedIsTwoLevel ? "địa giới 2 cấp" : "địa giới 3 cấp");
+        log(`Địa giới đã chọn thành công: sốCấp=${selectedParts.length}; giữ nguyên trạng thái toggle đã thiết lập trước khi tìm kiếm.`);
+        done.push(selectedParts.length === 2 ? "địa giới 2 cấp" : "địa giới 3 cấp");
       } else {
         throw new Error(`Địa chỉ hành chính chưa khớp dữ liệu khách/Gemini. Gemini hoặc dữ liệu đầu vào="${data.addressRegion}", form hiển thị="${verifiedRegion}". Dừng để tránh lưu sai địa chỉ.`);
       }
