@@ -625,6 +625,12 @@ async function fillForm(data) {
         && (` ${normalizedExisting} `).includes(` ${normalizedIncoming} `);
       if (existingHasIncomingName) {
         log(`-> GIỮ tên khách đã load từ hồ sơ: "${existingName}" có chứa tên template "${incomingName}".`);
+        // Dù giữ tên đầy đủ, vẫn phải đóng autocomplete trước khi rời ô Tên
+        // để không vô tình chọn một hồ sơ khác có tên gần giống.
+        await sleep(3000);
+        await dismissCustomerAutocomplete(el);
+        const phoneInputAfterName = findByPlaceholder("Điện thoại", "Số điện thoại", "SĐT");
+        if (phoneInputAfterName) phoneInputAfterName.focus();
       } else {
         log(`-> GHI ĐÈ tên khách: giá trị cũ="${existingName}", giá trị mới="${incomingName}".`);
         setNativeValue(el, incomingName);
@@ -632,13 +638,17 @@ async function fillForm(data) {
         // Nhanh.vn cần thời gian xử lý tên và cập nhật autocomplete khách hàng.
         // Thử chờ đủ 3 giây, sau đó chuyển focus thẳng sang ô SĐT (không click
         // vào bất kỳ dòng suggest nào). Không blur ô Tên ngay sau khi nhập.
-        log("-> Đã nhập tên; chờ 3 giây để Nhanh.vn xử lý autocomplete trước khi chuyển focus sang SĐT...");
+        log("-> Đã nhập tên; chờ 3 giây để Nhanh.vn xử lý autocomplete...");
         await sleep(3000);
+        // Không để blur ô Tên khi danh sách khách hàng cũ còn mở:
+        // Nhanh.vn có thể tự chọn suggestion đầu tiên (vd. "Tâm Nguyễn")
+        // rồi nạp lại SĐT/địa chỉ của hồ sơ cũ.
+        await dismissCustomerAutocomplete(el);
         const phoneInputAfterName = findByPlaceholder("Điện thoại", "Số điện thoại", "SĐT");
         if (phoneInputAfterName) {
           phoneInputAfterName.focus();
           await sleep(300);
-          log("-> Đã chuyển focus trực tiếp sang ô SĐT sau 3 giây.");
+          log("-> Đã chuyển focus sang ô SĐT sau khi xác nhận autocomplete khách hàng đã đóng.");
         } else {
           log("CẢNH BÁO: Không tìm thấy ô SĐT để chuyển focus sau khi nhập tên.");
         }
@@ -785,8 +795,25 @@ async function fillForm(data) {
         }
       }
 
-      if (verified) done.push("tỉnh/xã");
-      else throw new Error(`Địa chỉ hành chính chưa khớp dữ liệu khách/Gemini. Gemini hoặc dữ liệu đầu vào="${data.addressRegion}", form hiển thị="${verifiedRegion}". Dừng để tránh lưu sai địa chỉ.`);
+      if (verified) {
+        // Chốt trạng thái toggle theo CẤU TRÚC ĐỊA GIỚI THỰC TẾ đã chọn,
+        // không theo trạng thái còn sót từ fallback/lần tạo đơn trước:
+        // 3 cấp => tắt "Địa chỉ 2 cấp"; 2 cấp => bật.
+        const selectedParts = String(verifiedRegion || getRegionDisplayText(findAddressRegionInput()) || "")
+          .split(/[,，]/).map(part => part.trim()).filter(Boolean);
+        const selectedIsTwoLevel = selectedParts.length === 2;
+        const toggleSynced = await setTwoLevelAddress(selectedIsTwoLevel);
+        const finalToggle = findTwoLevelToggle();
+        const toggleVerified = !!finalToggle?.cb && finalToggle.cb.checked === selectedIsTwoLevel;
+        log(`Đồng bộ toggle theo địa giới cuối: sốCấp=${selectedParts.length}, mongMuốn2Cấp=${selectedIsTwoLevel}, thaoTác=${toggleSynced}, xácMinh=${toggleVerified}.`);
+        if (!toggleVerified) {
+          window.__dsOrderReadyToSave = false;
+          throw new Error(`Không đồng bộ được toggle Địa chỉ 2 cấp theo địa giới ${selectedParts.length} cấp; dừng để tránh lưu sai cấu trúc địa chỉ.`);
+        }
+        done.push(selectedIsTwoLevel ? "địa giới 2 cấp" : "địa giới 3 cấp");
+      } else {
+        throw new Error(`Địa chỉ hành chính chưa khớp dữ liệu khách/Gemini. Gemini hoặc dữ liệu đầu vào="${data.addressRegion}", form hiển thị="${verifiedRegion}". Dừng để tránh lưu sai địa chỉ.`);
+      }
     }
   }
 
