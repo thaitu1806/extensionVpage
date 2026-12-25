@@ -712,8 +712,20 @@ async function fillForm(data) {
       let verified = okRegion && levelVerified && (
         _regionSelectedFromUniqueSuggestion || sameRegionSelection(verifiedRegion, data.addressRegion)
       );
-      log(`Chọn địa chỉ hành chính lần 1: chọn=${okRegion}, đúngSốCấp=${levelVerified}, xác minh=${verified}, hiển thị="${verifiedRegion}"`);
-      if (!verified && !_regionSelectedFromUniqueSuggestion) {
+      const requestedRegionParts = String(data.addressRegion || "")
+        .split(/[,，]/).map(part => part.trim()).filter(Boolean);
+      const selectedRegionParts = String(verifiedRegion || "")
+        .split(/[,，]/).map(part => part.trim()).filter(Boolean);
+      // Nếu đầu vào yêu cầu 3 cấp nhưng Nhanh.vn chỉ nhận/chọn ra 2 thành phần,
+      // không coi đó là kết quả hoàn chỉnh và chuyển thẳng qua Gemini chuẩn hóa.
+      const needsGeminiNormalization = okRegion
+        && requestedRegionParts.length >= 3
+        && selectedRegionParts.length === 2;
+      if (needsGeminiNormalization) {
+        log(`Địa chỉ yêu cầu 3 cấp nhưng Nhanh.vn chỉ chọn được 2 thành phần "${verifiedRegion}" -> gọi Gemini chuẩn hóa địa chỉ trước khi tiếp tục.`);
+      }
+      log(`Chọn địa chỉ hành chính lần 1: chọn=${okRegion}, đúngSốCấp=${levelVerified}, xác minh=${verified}, chuẩnHóaGemini=${needsGeminiNormalization}, hiển thị="${verifiedRegion}"`);
+      if (!verified && !_regionSelectedFromUniqueSuggestion && !needsGeminiNormalization) {
         log("Địa chỉ hành chính chưa khớp sau lần 1; thử chọn lại một lần nữa.");
         _regionSelectedFromUniqueSuggestion = false;
         okRegion = await fillAddressRegion(data.addressRegion, data.addressRegion2);
@@ -724,8 +736,9 @@ async function fillForm(data) {
         );
         log(`Chọn địa chỉ hành chính lần 2: chọn=${okRegion}, đúngSốCấp=${retryLevelVerified}, xác minh=${verified}, duy nhất=${_regionSelectedFromUniqueSuggestion}, hiển thị="${verifiedRegion}"`);
       }
-      if (!verified) {
-        // Fallback Gemini chỉ chạy khi cả hai lần chọn địa giới hiện tại đều thất bại.
+      if (!verified || needsGeminiNormalization) {
+        // Gọi Gemini khi lựa chọn 3 cấp bị rút còn 2 thành phần, kể cả khi Nhanh.vn
+        // báo click thành công; các trường hợp khác giữ fallback khi chọn/xác minh thất bại.
         const rawAddress = [data.address, data.addressRegion, data.addressRegion2]
           .map(value => String(value || "").trim())
           .filter(Boolean)
