@@ -1792,7 +1792,14 @@ async function fillAddressRegion(region3, region2) {
   });
   const r2 = region2 || region3;
 
-  const looksLikeTwoLevel = parts3.length === 2 && !hasDistrictKeyword;
+  // Quy tắc ưu tiên: "Phường/Xã + Tỉnh/Thành phố" là địa chỉ hành chính 2 cấp,
+  // kể cả khi thành phần thứ hai có chữ "Thành phố". Không được nhầm từ khóa
+  // "thành phố" ở cấp tỉnh/thành với quận/huyện để ép sang chế độ 3 cấp.
+  const hasWardProvinceTwoLevel = parts3.length === 2
+    && /^(phường|xã)\\s+/i.test(parts3[0])
+    && isKnownPostMergerProvince(parts3[1]);
+  const looksLikeTwoLevel = parts3.length === 2
+    && (!hasDistrictKeyword || hasWardProvinceTwoLevel);
   const validTwoLevelProvince = looksLikeTwoLevel && isKnownPostMergerProvince(parts3[1]);
   if (looksLikeTwoLevel && !validTwoLevelProvince) {
     log(`fillAddressRegion: từ chối cấu trúc 2 cấp vì "${parts3[1]}" không nằm trong danh sách 34 tỉnh/thành sau sáp nhập. Thủ Đức không phải tỉnh/thành.`);
@@ -1804,7 +1811,8 @@ async function fillAddressRegion(region3, region2) {
     return false;
   }
 
-  const forceLevel3 = hasNumberedWard || hasDistrictKeyword || parts3.length >= 3;
+  const forceLevel3 = !hasWardProvinceTwoLevel
+    && (hasNumberedWard || hasDistrictKeyword || parts3.length >= 3);
   const isTwoLevel = validTwoLevelProvince && !forceLevel3;
   if (forceLevel3) {
     log(`fillAddressRegion: ÉP CẤP 3 (ward0x=${hasNumberedWard}, districtKw=${hasDistrictKeyword}, parts=${parts3.length}) -> chỉ tìm 3 cấp.`);
