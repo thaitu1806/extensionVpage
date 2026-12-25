@@ -703,6 +703,8 @@ async function fillForm(data) {
       log(`-> CẬP NHẬT địa chỉ hành chính: cũ="${currentRegion}", mới="${data.addressRegion}" -> bắt đầu chọn lại.`);
       _regionSelectedFromUniqueSuggestion = false;
       let okRegion = await fillAddressRegion(data.addressRegion, data.addressRegion2);
+      // Ghi nhận chế độ tìm kiếm THỰC TẾ, không suy ra từ số thành phần đầu vào.
+      let searchedTwoLevel = window.__dsLastAddressSearchModeTwoLevel === true;
       let verifiedRegion = getRegionDisplayText(findAddressRegionInput());
       // Điều kiện bắt buộc: chỉ có đúng 1 gợi ý và đã click chọn thành công
       // thì chấp nhận ngay, tuyệt đối không verify/fallback chọn lại.
@@ -718,8 +720,10 @@ async function fillForm(data) {
         .split(/[,，]/).map(part => part.trim()).filter(Boolean);
       // Nếu đầu vào yêu cầu 3 cấp nhưng Nhanh.vn chỉ nhận/chọn ra 2 thành phần,
       // không coi đó là kết quả hoàn chỉnh và chuyển thẳng qua Gemini chuẩn hóa.
+      // Nếu thực tế đã tìm ở chế độ 3 cấp nhưng Nhanh.vn chỉ chọn ra 2 thành phần,
+      // bắt buộc chuẩn hóa qua Gemini, kể cả addressRegion đầu vào chỉ có 2 thành phần.
       const needsGeminiNormalization = okRegion
-        && requestedRegionParts.length >= 3
+        && !searchedTwoLevel
         && selectedRegionParts.length === 2;
       if (needsGeminiNormalization) {
         log(`Địa chỉ yêu cầu 3 cấp nhưng Nhanh.vn chỉ chọn được 2 thành phần "${verifiedRegion}" -> gọi Gemini chuẩn hóa địa chỉ trước khi tiếp tục.`);
@@ -729,6 +733,7 @@ async function fillForm(data) {
         log("Địa chỉ hành chính chưa khớp sau lần 1; thử chọn lại một lần nữa.");
         _regionSelectedFromUniqueSuggestion = false;
         okRegion = await fillAddressRegion(data.addressRegion, data.addressRegion2);
+        searchedTwoLevel = window.__dsLastAddressSearchModeTwoLevel === true;
         verifiedRegion = getRegionDisplayText(findAddressRegionInput());
         const retryLevelVerified = hasExpectedRegionLevel(findAddressRegionInput(), data.addressRegion);
         verified = okRegion && retryLevelVerified && (
@@ -1827,6 +1832,8 @@ async function fillAddressRegion(region3, region2) {
   const forceLevel3 = !hasWardProvinceTwoLevel
     && (hasNumberedWard || hasDistrictKeyword || parts3.length >= 3);
   const isTwoLevel = validTwoLevelProvince && !forceLevel3;
+  // Lưu chế độ tìm kiếm ban đầu để caller xác minh kết quả theo đúng toggle đã dùng.
+  window.__dsLastAddressSearchModeTwoLevel = isTwoLevel;
   if (forceLevel3) {
     log(`fillAddressRegion: ÉP CẤP 3 (ward0x=${hasNumberedWard}, districtKw=${hasDistrictKeyword}, parts=${parts3.length}) -> chỉ tìm 3 cấp.`);
   }
@@ -1888,6 +1895,8 @@ async function fillAddressRegion(region3, region2) {
     : "fillAddressRegion: 3 cấp không ra -> BẬT 'Địa chỉ 2 cấp' để thử addressRegion2.");
   const toggled = await setTwoLevelAddress(true);
   if (toggled) {
+    // Hàm đã chuyển sang tìm 2 cấp ở fallback; ghi nhận chế độ thực tế cuối cùng.
+    window.__dsLastAddressSearchModeTwoLevel = true;
     await sleep(3000); // chờ load lại sau khi đổi chế độ
     log("fillAddressRegion: click thật lại vào ô địa chỉ (sau khi bật 2 cấp).");
     await realClick(input);
