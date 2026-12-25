@@ -1809,7 +1809,7 @@ async function fillAddressRegion(region3, region2) {
   // kể cả khi thành phần thứ hai có chữ "Thành phố". Không được nhầm từ khóa
   // "thành phố" ở cấp tỉnh/thành với quận/huyện để ép sang chế độ 3 cấp.
   const hasWardProvinceTwoLevel = parts3.length === 2
-    && /^(phường|xã)\\s+/i.test(parts3[0])
+    && /^(phường|xã)\s+/i.test(parts3[0])
     && isKnownPostMergerProvince(parts3[1]);
   const looksLikeTwoLevel = parts3.length === 2
     && (!hasDistrictKeyword || hasWardProvinceTwoLevel);
