@@ -26,6 +26,7 @@ const DEFAULTS = {
   catalog: DEFAULT_CATALOG,
   promoHCM: "",
   promoOther: "",
+  preferredCarrier: "",
   hcmProvinces: "Bình Dương, Bà Rịa - Vũng Tàu, Đồng Nai, Long An, Tây Ninh, Bình Phước",
   tgEnabled: false,
   tgMsgCount: 3,
@@ -81,6 +82,7 @@ function load() {
     $("promoHCM").value = cfg.promoHCM || "";
     $("promoOther").value = cfg.promoOther || "";
     $("hcmProvinces").value = cfg.hcmProvinces || "";
+    $("preferredCarrier").value = cfg.preferredCarrier || "";
     $("tgEnabled").checked = !!cfg.tgEnabled;
     $("tgMsgCount").value = String(Math.max(1, Math.min(20, parseInt(cfg.tgMsgCount, 10) || 3)));
     $("scanMode").value = cfg.scanMode === "recent5" ? "recent5" : "unread";
@@ -122,6 +124,7 @@ function save() {
     promoHCM: $("promoHCM").value.trim(),
     promoOther: $("promoOther").value.trim(),
     hcmProvinces: $("hcmProvinces").value.trim(),
+    preferredCarrier: $("preferredCarrier").value.trim(),
     tgEnabled: $("tgEnabled").checked,
     tgMsgCount: Math.max(1, Math.min(20, parseInt($("tgMsgCount").value, 10) || 3)),
     scanMode: $("scanMode").value === "recent5" ? "recent5" : "unread",
