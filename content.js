@@ -560,9 +560,13 @@ async function clickSaveButton(timeout = 45000) {
 }
 
 async function fillForm(data) {
+  window.__dsFillRunSeq = (Number(window.__dsFillRunSeq) || 0) + 1;
+  const fillRunId = `${Date.now()}#${window.__dsFillRunSeq}`;
+  window.__dsActiveFillRunId = fillRunId;
   window.__dsOrderReadyToSave = false;
   window.__dsShippingFeeExpected = null;
-  log("FILL_FORM nhận dữ liệu:", JSON.stringify(data));
+  log(`[FILL_RUN ${fillRunId}] BẮT ĐẦU fillForm; mode=${data?.mode || "manual"}; discount=${data?.discount ?? data?.chiết_khấu ?? "(không có)"}`);
+  log(`[FILL_RUN ${fillRunId}] FILL_FORM nhận dữ liệu:`, JSON.stringify(data));
 
   // Chỉ xử lý ở frame tạo đơn. Trang chat sẽ bị bỏ qua để không điền nhầm.
   if (!isOrderFrame()) {
@@ -912,37 +916,45 @@ async function fillForm(data) {
       + (Number(data.discount) ? ` (discount gốc=${data.discount})` : ""));
   }
 
+  log(`[FILL_RUN ${fillRunId}] BẮT ĐẦU xử lý chiết khấu; giá trị parse=${discount}; kiểu dữ liệu=${typeof discount}`);
   if (discount > 0) {
     const unitCash = ensureDiscountUnitCash();
-    log("Đơn vị chiết khấu tiền mặt ($) sẵn sàng =", unitCash);
+    log(`[FILL_RUN ${fillRunId}] Đơn vị chiết khấu tiền mặt ($) sẵn sàng=${unitCash}`);
     await sleep(500);
 
     let el = findDiscountInput();
-    log("Tìm ô 'Chiết khấu':", el ? "OK" : "KHÔNG THẤY");
+    log(`[FILL_RUN ${fillRunId}] Tìm ô Chiết khấu: ${el ? "OK" : "KHÔNG THẤY"}; selector/input=${el?.outerHTML?.slice(0, 300) || "(null)"}`);
     if (el) {
+      log(`[FILL_RUN ${fillRunId}] LẦN NHẬP 1: bắt đầu setNumericByPaste; giá trị trước nhập="${el.value}"`);
       let okDc = await setNumericByPaste(el, discount);
+      log(`[FILL_RUN ${fillRunId}] LẦN NHẬP 1: kết thúc setNumericByPaste; thao tác=${okDc}`);
       await sleep(700);
       el = findDiscountInput();
       let actual = el ? readNumber(el.value) : NaN;
-      log(`Xác minh chiết khấu: mong muốn=${discount}, thực tế=${actual}`);
+      log(`[FILL_RUN ${fillRunId}] XÁC MINH SAU LẦN 1: mong muốn=${discount}, thực tế=${actual}, input="${el?.value ?? "(null)"}"`);
 
       if (actual !== Number(discount) && el) {
-        log("Chiết khấu chưa đúng; thử nhập lại một lần.");
+        log(`[FILL_RUN ${fillRunId}] ĐIỀU KIỆN RETRY ĐÚNG: actual ${actual} !== expected ${Number(discount)}; chuẩn bị nhập chiết khấu lần 2.`);
+        log(`[FILL_RUN ${fillRunId}] LẦN NHẬP 2: bắt đầu setNumericByPaste; giá trị trước nhập="${el.value}"`);
         okDc = await setNumericByPaste(el, discount);
+        log(`[FILL_RUN ${fillRunId}] LẦN NHẬP 2: kết thúc setNumericByPaste; thao tác=${okDc}`);
         await sleep(900);
         el = findDiscountInput();
         actual = el ? readNumber(el.value) : NaN;
-        log(`Xác minh chiết khấu lần 2: mong muốn=${discount}, thực tế=${actual}`);
+        log(`[FILL_RUN ${fillRunId}] XÁC MINH SAU LẦN 2: mong muốn=${discount}, thực tế=${actual}, input="${el?.value ?? "(null)"}"`);
+      } else {
+        log(`[FILL_RUN ${fillRunId}] KHÔNG RETRY: giá trị sau lần 1 đã đúng hoặc input không còn tồn tại.`);
       }
 
       const verified = actual === Number(discount);
-      log(`-> set chiết khấu ${discount}: thao tác=${okDc}, xác minh cuối=${verified}`);
+      log(`[FILL_RUN ${fillRunId}] KẾT QUẢ CHIẾT KHẤU: mong muốn=${discount}, thực tế=${actual}, thao tác cuối=${okDc}, xác minh cuối=${verified}`);
       if (verified) done.push("chiết khấu");
-      else log("CẢNH BÁO: ô Chiết khấu không giữ được giá trị mong muốn; cần kiểm tra form trước khi lưu.");
+      else log(`[FILL_RUN ${fillRunId}] CẢNH BÁO: ô Chiết khấu không giữ được giá trị mong muốn; cần kiểm tra form trước khi lưu.`);
     }
   } else {
-    log("Chiết khấu bằng 0 hoặc không có dữ liệu; bỏ qua nhập chiết khấu.");
+    log(`[FILL_RUN ${fillRunId}] Chiết khấu bằng 0 hoặc không có dữ liệu; bỏ qua nhập chiết khấu.`);
   }
+  log(`[FILL_RUN ${fillRunId}] KẾT THÚC khối xử lý chiết khấu; chuyển sang chờ form cập nhật hãng vận chuyển.`);
 
   // Chờ 4 giây để form nhận/commit chiết khấu trước khi thay đổi phí ship.
   log("Webhook: chờ 4 giây sau khi nhập chiết khấu trước khi nhập phí ship...");
