@@ -1375,6 +1375,57 @@ async function waitForCarrier(timeout = 8000) {
   return !!document.querySelector("img.image_carrier");
 }
 
+// Nếu được cấu hình, ưu tiên chọn đúng dịch vụ vận chuyển theo một phần tên hiển thị.
+async function selectPreferredCarrier() {
+  const cfg = await chrome.storage.local.get({ preferredCarrier: "" });
+  const preferred = String(cfg.preferredCarrier || "").trim();
+  if (!preferred) {
+    log("Ưu tiên HVC: chưa cấu hình; giữ lựa chọn mặc định của Nhanh.vn.");
+    return true;
+  }
+
+  const wanted = normalize(preferred);
+  const radios = Array.from(document.querySelectorAll('input[type="radio"][name="carrierFee1"]'));
+  const candidates = radios.map((radio) => {
+    const label = radio.id
+      ? document.querySelector(`label[for="${CSS.escape(radio.id)}"]`)
+      : null;
+    return { radio, label, text: textOf(label), normalized: normalize(textOf(label)) };
+  }).filter((item) => item.normalized);
+
+  const exact = candidates.filter((item) => item.normalized === wanted);
+  const matches = exact.length ? exact : candidates.filter((item) => item.normalized.includes(wanted));
+  if (matches.length !== 1) {
+    log(`Ưu tiên HVC: cấu hình "${preferred}" có ${matches.length === 0 ? "0 mục khớp" : matches.length + " mục khớp"}; không tự chọn để tránh nhầm, giữ lựa chọn mặc định.`);
+    return false;
+  }
+
+  const match = matches[0];
+  if (match.radio.checked) {
+    log(`Ưu tiên HVC: "${match.text}" đã được chọn sẵn.`);
+    return true;
+  }
+
+  log(`Ưu tiên HVC: tìm thấy "${match.text}", đang chọn theo cấu hình "${preferred}".`);
+  if (match.label) await realClick(match.label);
+  else await realClick(match.radio);
+  await sleep(500);
+
+  // Fallback click DOM nếu thao tác click thật không cập nhật trạng thái radio.
+  if (!match.radio.checked) {
+    match.radio.click();
+    await sleep(300);
+  }
+
+  if (!match.radio.checked) {
+    log(`Ưu tiên HVC: không xác minh được radio "${match.text}" đã checked; giữ nguyên lựa chọn hiện tại.`);
+    return false;
+  }
+
+  log(`Ưu tiên HVC: đã chọn thành công "${match.text}".`);
+  return true;
+}
+
 // Chờ input phí ship có giá trị và giữ nguyên liên tục; logo carrier đơn thuần chưa đủ.
 async function waitForShippingFeeStable(timeout = 12000, stableMs = 1800) {
   const started = Date.now();
@@ -1420,6 +1471,8 @@ async function setShippingFeeWithRetry(target) {
     log("CHẶN LƯU ĐƠN: không xác nhận được hãng vận chuyển.");
     return false;
   }
+  // Chọn dịch vụ vận chuyển ưu tiên trước khi chờ phí ship mặc định ổn định.
+  await selectPreferredCarrier();
   if (!(await waitForShippingFeeStable())) {
     log("CHẶN LƯU ĐƠN: phí ship mặc định chưa ổn định.");
     return false;
