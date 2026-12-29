@@ -1378,19 +1378,18 @@ async function waitForCarrier(timeout = 20000, stableMs = 1800) {
     const entries = radios.map((radio) => {
       const label = radio.id
         ? document.querySelector(`label[for="${CSS.escape(radio.id)}"]`)
-        : null;
+        : radio.closest("tr")?.querySelector("label");
       const row = radio.closest("tr");
-      const feeCell = row?.querySelector("td:last-child");
-      const labelText = textOf(label);
-      const feeText = textOf(feeCell);
-      return { id: radio.id, labelText, feeText, connected: radio.isConnected };
+      const feeText = textOf(row?.querySelector("td:last-child"));
+      return { labelText: textOf(label), feeText, connected: radio.isConnected };
     });
 
     const complete = entries.length > 0
       && entries.every((entry) => entry.connected && entry.labelText && entry.feeText);
     if (complete) {
+      // Không đưa radio.id vào signature vì Angular có thể tạo lại ID khi render.
       const signature = entries
-        .map((entry) => `${entry.id}|${entry.labelText}|${entry.feeText}`)
+        .map((entry) => `${normalize(entry.labelText)}|${normalize(entry.feeText)}`)
         .join("||");
       if (signature === lastSignature) {
         if (!stableSince) stableSince = Date.now();
@@ -1414,8 +1413,8 @@ async function waitForCarrier(timeout = 20000, stableMs = 1800) {
   return false;
 }
 
-// Nếu được cấu hình, ưu tiên chọn đúng dịch vụ vận chuyển theo một phần tên hiển thị.
-// Luôn truy vấn lại DOM sau click vì Angular/Nhanh.vn có thể render lại radio.
+// Tìm lại radio + label theo nội dung ở mỗi lần thao tác.
+// Không lưu ID/DOM node qua các lần render vì Nhanh.vn có thể thay toàn bộ bảng.
 async function selectPreferredCarrier() {
   const cfg = await chrome.storage.local.get({ preferredCarrier: "" });
   const preferred = String(cfg.preferredCarrier || "").trim();
@@ -1425,68 +1424,55 @@ async function selectPreferredCarrier() {
   }
 
   const wanted = normalize(preferred);
-  const getMatches = () => {
+  const getLiveMatches = () => {
     const radios = Array.from(document.querySelectorAll('input[type="radio"][name="carrierFee1"]'));
     const candidates = radios.map((radio) => {
       const label = radio.id
         ? document.querySelector(`label[for="${CSS.escape(radio.id)}"]`)
-        : null;
-      return { id: radio.id, text: textOf(label), normalized: normalize(textOf(label)), checked: radio.checked };
+        : radio.closest("tr")?.querySelector("label");
+      const labelText = textOf(label);
+      return { radio, label, text: labelText, normalized: normalize(labelText) };
     }).filter((item) => item.normalized);
+
     const exact = candidates.filter((item) => item.normalized === wanted);
     return exact.length ? exact : candidates.filter((item) => item.normalized.includes(wanted));
   };
 
-  const matches = getMatches();
-  if (matches.length !== 1) {
-    log(`Ưu tiên HVC: cấu hình "${preferred}" có ${matches.length === 0 ? "0 mục khớp" : matches.length + " mục khớp"}; không tự chọn để tránh nhầm, giữ lựa chọn mặc định.`);
-    return false;
-  }
-
-  const target = matches[0];
   for (let attempt = 1; attempt <= 3; attempt++) {
-    // Tìm lại radio và label đang nằm trong DOM hiện tại, không dùng node cũ.
-    const radio = target.id
-      ? document.getElementById(target.id)
-      : null;
-    const label = target.id
-      ? document.querySelector(`label[for="${CSS.escape(target.id)}"]`)
-      : null;
-
-    if (!radio || !radio.isConnected) {
-      log(`Ưu tiên HVC: radio "${target.text}" đã bị Nhanh.vn render thay thế; tìm lại lần ${attempt}/3.`);
-      await sleep(400);
+    const matches = getLiveMatches();
+    if (matches.length !== 1) {
+      log(`Ưu tiên HVC: lần ${attempt}/3, cấu hình "${preferred}" có ${matches.length === 0 ? "0 mục khớp" : matches.length + " mục khớp"}; không tự chọn để tránh nhầm.`);
+      if (attempt < 3) await sleep(500);
       continue;
     }
 
-    if (radio.checked) {
+    const match = matches[0];
+    if (match.radio.checked) {
+      log(`Ưu tiên HVC: radio hiện tại đã checked "${match.text}".`);
+      return true;
+    }
+
+    log(`Ưu tiên HVC: click chọn "${match.text}" lần ${attempt}/3 theo cấu hình "${preferred}".`);
+    const clicked = await realClick(match.label || match.radio);
+    if (!clicked) {
+      log("Ưu tiên HVC: debugger click không xác nhận thành công.");
       await sleep(500);
-      const liveCheck = document.getElementById(target.id);
-      if (liveCheck?.isConnected && liveCheck.checked) {
-        log(`Ưu tiên HVC: xác minh radio đang được chọn "${target.text}".`);
-        return true;
-      }
+      continue;
     }
 
-    log(`Ưu tiên HVC: click chọn "${target.text}" lần ${attempt}/3 theo cấu hình "${preferred}".`);
-    if (label) await realClick(label);
-    else await realClick(radio);
-    await sleep(900);
-
-    const liveRadio = document.getElementById(target.id);
-    if (liveRadio?.isConnected && liveRadio.checked) {
-      // Chờ thêm để phát hiện trường hợp API/render của Nhanh.vn ghi đè lựa chọn.
-      await sleep(900);
-      const settledRadio = document.getElementById(target.id);
-      if (settledRadio?.isConnected && settledRadio.checked) {
-        log(`Ưu tiên HVC: đã chọn và xác minh ổn định "${target.text}".`);
-        return true;
-      }
+    // Đợi Angular/Nhanh.vn render lại bảng; sau đó tìm radio mới theo label.
+    await sleep(500);
+    await waitForCarrier(10000, 900);
+    const verifiedMatches = getLiveMatches();
+    if (verifiedMatches.length === 1 && verifiedMatches[0].radio.checked) {
+      log(`Ưu tiên HVC: đã chọn và xác minh radio mới sau render "${verifiedMatches[0].text}".`);
+      return true;
     }
-    log(`Ưu tiên HVC: lựa chọn "${target.text}" chưa giữ được sau render; sẽ thử lại.`);
+
+    log(`Ưu tiên HVC: sau render, radio "${match.text}" chưa checked; sẽ tìm lại DOM và thử lại.`);
   }
 
-  log(`Ưu tiên HVC: KHÔNG thể giữ lựa chọn "${target.text}" sau 3 lần; không xác nhận chọn thành công.`);
+  log(`Ưu tiên HVC: KHÔNG thể xác minh lựa chọn "${preferred}" sau 3 lần.`);
   return false;
 }
 
