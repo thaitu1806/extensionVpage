@@ -1364,15 +1364,54 @@ function setOrderStatus(statusText) {
   return false;
 }
 
-// Chờ hãng vận chuyển load xong (logo carrier xuất hiện) trước khi set phí ship.
-async function waitForCarrier(timeout = 8000) {
-  const start = Date.now();
-  while (Date.now() - start < timeout) {
-    const img = document.querySelector("img.image_carrier, app-img-custom .image_carrier");
-    if (img && img.offsetParent !== null) return true;
+// Sau khi nhập chiết khấu, Nhanh.vn có thể tải/render lại toàn bộ bảng hãng vận chuyển.
+// Không chỉ dựa vào logo (logo cũ có thể còn trong DOM); chờ danh sách radio,
+// label và cước phí xuất hiện đầy đủ rồi giữ nguyên liên tục một khoảng thời gian.
+async function waitForCarrier(timeout = 20000, stableMs = 1800) {
+  const started = Date.now();
+  let lastSignature = "";
+  let stableSince = 0;
+
+  while (Date.now() - started < timeout) {
+    const radios = Array.from(document.querySelectorAll('input[type="radio"][name="carrierFee1"]'))
+      .filter((radio) => radio.getClientRects().length > 0);
+    const entries = radios.map((radio) => {
+      const label = radio.id
+        ? document.querySelector(`label[for="${CSS.escape(radio.id)}"]`)
+        : null;
+      const row = radio.closest("tr");
+      const feeCell = row?.querySelector("td:last-child");
+      const labelText = textOf(label);
+      const feeText = textOf(feeCell);
+      return { id: radio.id, labelText, feeText, connected: radio.isConnected };
+    });
+
+    const complete = entries.length > 0
+      && entries.every((entry) => entry.connected && entry.labelText && entry.feeText);
+    if (complete) {
+      const signature = entries
+        .map((entry) => `${entry.id}|${entry.labelText}|${entry.feeText}`)
+        .join("||");
+      if (signature === lastSignature) {
+        if (!stableSince) stableSince = Date.now();
+        if (Date.now() - stableSince >= stableMs) {
+          log(`Bảng hãng vận chuyển đã load ổn định: ${entries.length} lựa chọn, giữ nguyên ${stableMs}ms.`);
+          return true;
+        }
+      } else {
+        lastSignature = signature;
+        stableSince = 0;
+      }
+    } else {
+      lastSignature = "";
+      stableSince = 0;
+    }
     await sleep(300);
   }
-  return !!document.querySelector("img.image_carrier");
+
+  const count = document.querySelectorAll('input[type="radio"][name="carrierFee1"]').length;
+  log(`Hết thời gian chờ bảng hãng vận chuyển load ổn định; số radio hiện có=${count}.`);
+  return false;
 }
 
 // Nếu được cấu hình, ưu tiên chọn đúng dịch vụ vận chuyển theo một phần tên hiển thị.
@@ -1490,8 +1529,8 @@ async function setShippingFeeWithRetry(target) {
     return false;
   }
 
-  log("Chờ hãng vận chuyển và phí mặc định load hoàn tất...");
-  const carrierReady = await waitForCarrier(12000);
+  log("Sau khi nhập chiết khấu: chờ Nhanh.vn tải lại bảng hãng vận chuyển (radio, tên dịch vụ, cước phí) và ổn định...");
+  const carrierReady = await waitForCarrier(20000, 1800);
   if (!carrierReady) {
     log("CHẶN LƯU ĐƠN: không xác nhận được hãng vận chuyển.");
     return false;
