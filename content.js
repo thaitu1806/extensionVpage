@@ -1439,11 +1439,21 @@ async function selectPreferredCarrier() {
   const getLiveMatches = () => {
     const radios = Array.from(document.querySelectorAll('input[type="radio"][name="carrierFee1"]'));
     const candidates = radios.map((radio) => {
-      const label = radio.id
+      const row = radio.closest("tr");
+      // Ưu tiên label liên kết bằng for/id; nếu Angular render label khác scope,
+      // tìm lại ngay trong chính dòng <tr> chứa radio.
+      const label = (radio.id
         ? document.querySelector(`label[for="${CSS.escape(radio.id)}"]`)
-        : radio.closest("tr")?.querySelector("label");
+        : null) || row?.querySelector("label");
       const labelText = textOf(label);
-      return { radio, label, text: labelText, normalized: normalize(labelText) };
+      // Một số phiên bản Nhanh.vn render span tên dịch vụ (SPX-...) riêng
+      // trong label hoặc td; lấy thêm toàn bộ dòng để không mất phần span.
+      const rowText = textOf(row);
+      const searchableText = [labelText, rowText].filter(Boolean).join(" ");
+      return {
+        radio, label: label || radio, text: labelText || rowText,
+        normalized: normalize(searchableText), rowText
+      };
     }).filter((item) => item.normalized);
 
     const exact = candidates.filter((item) => item.normalized === wanted);
@@ -1454,14 +1464,17 @@ async function selectPreferredCarrier() {
     const matches = getLiveMatches();
     if (matches.length !== 1) {
       const liveOptions = Array.from(document.querySelectorAll('input[type="radio"][name="carrierFee1"]')).map((radio) => {
-        const label = radio.id
+        const row = radio.closest("tr");
+        const label = (radio.id
           ? document.querySelector(`label[for="${CSS.escape(radio.id)}"]`)
-          : radio.closest("tr")?.querySelector("label");
+          : null) || row?.querySelector("label");
         return {
           checked: !!radio.checked,
           value: String(radio.value || ""),
+          id: String(radio.id || ""),
           label: textOf(label),
-          row: textOf(radio.closest("tr"))
+          row: textOf(row),
+          rowHTML: row?.outerHTML?.slice(0, 1200) || ""
         };
       });
       log(`Ưu tiên HVC: lần ${attempt}/3, cấu hình "${preferred}" có ${matches.length === 0 ? "0 mục khớp" : matches.length + " mục khớp"}; snapshot radio hiện tại:`, liveOptions);
@@ -1493,14 +1506,17 @@ async function selectPreferredCarrier() {
     }
 
     const afterRenderOptions = Array.from(document.querySelectorAll('input[type="radio"][name="carrierFee1"]')).map((radio) => {
-      const label = radio.id
+      const row = radio.closest("tr");
+      const label = (radio.id
         ? document.querySelector(`label[for="${CSS.escape(radio.id)}"]`)
-        : radio.closest("tr")?.querySelector("label");
+        : null) || row?.querySelector("label");
       return {
         checked: !!radio.checked,
         value: String(radio.value || ""),
+        id: String(radio.id || ""),
         label: textOf(label),
-        row: textOf(radio.closest("tr"))
+        row: textOf(row),
+        rowHTML: row?.outerHTML?.slice(0, 1200) || ""
       };
     });
     log(`Ưu tiên HVC: sau render, radio "${match.text}" chưa checked/không còn khớp; snapshot danh sách mới:`, afterRenderOptions);
@@ -1561,6 +1577,10 @@ async function setShippingFeeWithRetry(target) {
     log("CHẶN LƯU ĐƠN: phí ship mặc định chưa ổn định.");
     return false;
   }
+  // Chờ thêm 2 giây sau khi Nhanh.vn commit chiết khấu và phí mặc định,
+  // tránh click đúng lúc Angular đang cập nhật lại danh sách hãng vận chuyển.
+  log("Chờ bổ sung 2 giây sau khi parse/commit chiết khấu trước khi click HVC ưu tiên...");
+  await sleep(2000);
   const preferredCarrierSelected = await selectPreferredCarrier();
   if (String((await chrome.storage.local.get({ preferredCarrier: "" })).preferredCarrier || "").trim()
       && !preferredCarrierSelected) {
