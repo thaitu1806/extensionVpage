@@ -1451,6 +1451,9 @@ async function selectPreferredCarrier() {
   }
 
   const wanted = normalize(preferred);
+  // Theo dõi riêng trạng thái áp dụng HVC ưu tiên để lần kiểm tra sau
+  // không vô tình chờ thêm 10 giây nếu cấu hình không xuất hiện.
+  window.__dsPreferredCarrierApplied = false;
   const getLiveMatches = () => {
     const radios = Array.from(document.querySelectorAll('input[type="radio"][name="carrierFee1"]'));
     const candidates = radios.map((radio) => {
@@ -1476,8 +1479,20 @@ async function selectPreferredCarrier() {
     return exact.length ? exact : candidates.filter((item) => item.normalized.includes(wanted));
   };
 
+  // Poll liên tục tối đa 10 giây: hãng có trong cấu hình vừa xuất hiện
+  // là thao tác ngay, không chờ đủ thời gian cố định.
+  const waitStarted = Date.now();
+  let matches = getLiveMatches();
+  while (matches.length !== 1 && Date.now() - waitStarted < 10000) {
+    await sleep(250);
+    matches = getLiveMatches();
+  }
+  if (matches.length !== 1) {
+    log(`Ưu tiên HVC: không thấy duy nhất hãng "${preferred}" sau 10 giây; bỏ qua chọn HVC ưu tiên, giữ lựa chọn hiện tại của Nhanh.vn.`);
+    return true;
+  }
+
   for (let attempt = 1; attempt <= 3; attempt++) {
-    const matches = getLiveMatches();
     if (matches.length !== 1) {
       const liveOptions = Array.from(document.querySelectorAll('input[type="radio"][name="carrierFee1"]')).map((radio) => {
         const row = radio.closest("tr");
@@ -1502,6 +1517,7 @@ async function selectPreferredCarrier() {
 
     const match = matches[0];
     if (match.radio.checked) {
+      window.__dsPreferredCarrierApplied = true;
       log(`Ưu tiên HVC: radio hiện tại đã checked "${match.text}".`);
       return true;
     }
@@ -1518,6 +1534,7 @@ async function selectPreferredCarrier() {
     await waitForCarrier(10000, 900);
     let verifiedMatches = getLiveMatches();
     if (verifiedMatches.length === 1 && verifiedMatches[0].radio.checked) {
+      window.__dsPreferredCarrierApplied = true;
       log(`Ưu tiên HVC: click <td> thành công, đã xác minh radio "${verifiedMatches[0].text}".`);
       return true;
     }
@@ -1535,6 +1552,7 @@ async function selectPreferredCarrier() {
       await waitForCarrier(10000, 900);
       verifiedMatches = getLiveMatches();
       if (verifiedMatches.length === 1 && verifiedMatches[0].radio.checked) {
+        window.__dsPreferredCarrierApplied = true;
         log(`Ưu tiên HVC: fallback cách cũ thành công, đã xác minh radio "${verifiedMatches[0].text}".`);
         return true;
       }
@@ -1559,7 +1577,7 @@ async function selectPreferredCarrier() {
     log(`Ưu tiên HVC: sau render, radio "${match.text}" chưa checked/không còn khớp; snapshot danh sách mới:`, afterRenderOptions);
   }
 
-  log(`Ưu tiên HVC: KHÔNG thể xác minh lựa chọn "${preferred}" sau 3 lần.`);
+  log(`Ưu tiên HVC: thấy hãng "${preferred}" nhưng không xác minh được sau 3 lần click; không tiếp tục với lựa chọn không rõ ràng.`);
   return false;
 }
 
@@ -1628,10 +1646,10 @@ async function setShippingFeeWithRetry(target) {
     return false;
   }
   // Kiểm tra lại trạng thái radio sau khi API/render hoàn tất.
-  if (String((await chrome.storage.local.get({ preferredCarrier: "" })).preferredCarrier || "").trim()) {
+  if (window.__dsPreferredCarrierApplied) {
     const stillSelected = await selectPreferredCarrier();
     if (!stillSelected) {
-      log("CHẶN LƯU ĐƠN: HVC ưu tiên bị Nhanh.vn bỏ chọn sau khi cập nhật phí.");
+      log("CHẶN LƯU ĐƠN: HVC ưu tiên đã áp dụng nhưng bị Nhanh.vn bỏ chọn sau khi cập nhật phí.");
       return false;
     }
   }
