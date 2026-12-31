@@ -1453,7 +1453,18 @@ async function selectPreferredCarrier() {
   for (let attempt = 1; attempt <= 3; attempt++) {
     const matches = getLiveMatches();
     if (matches.length !== 1) {
-      log(`Ưu tiên HVC: lần ${attempt}/3, cấu hình "${preferred}" có ${matches.length === 0 ? "0 mục khớp" : matches.length + " mục khớp"}; không tự chọn để tránh nhầm.`);
+      const liveOptions = Array.from(document.querySelectorAll('input[type="radio"][name="carrierFee1"]')).map((radio) => {
+        const label = radio.id
+          ? document.querySelector(`label[for="${CSS.escape(radio.id)}"]`)
+          : radio.closest("tr")?.querySelector("label");
+        return {
+          checked: !!radio.checked,
+          value: String(radio.value || ""),
+          label: textOf(label),
+          row: textOf(radio.closest("tr"))
+        };
+      });
+      log(`Ưu tiên HVC: lần ${attempt}/3, cấu hình "${preferred}" có ${matches.length === 0 ? "0 mục khớp" : matches.length + " mục khớp"}; snapshot radio hiện tại:`, liveOptions);
       if (attempt < 3) await sleep(500);
       continue;
     }
@@ -1481,7 +1492,18 @@ async function selectPreferredCarrier() {
       return true;
     }
 
-    log(`Ưu tiên HVC: sau render, radio "${match.text}" chưa checked; sẽ tìm lại DOM và thử lại.`);
+    const afterRenderOptions = Array.from(document.querySelectorAll('input[type="radio"][name="carrierFee1"]')).map((radio) => {
+      const label = radio.id
+        ? document.querySelector(`label[for="${CSS.escape(radio.id)}"]`)
+        : radio.closest("tr")?.querySelector("label");
+      return {
+        checked: !!radio.checked,
+        value: String(radio.value || ""),
+        label: textOf(label),
+        row: textOf(radio.closest("tr"))
+      };
+    });
+    log(`Ưu tiên HVC: sau render, radio "${match.text}" chưa checked/không còn khớp; snapshot danh sách mới:`, afterRenderOptions);
   }
 
   log(`Ưu tiên HVC: KHÔNG thể xác minh lựa chọn "${preferred}" sau 3 lần.`);
