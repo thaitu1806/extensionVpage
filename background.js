@@ -132,8 +132,9 @@ function removeObsoleteHcmDistricts(region, sourceText = "") {
     .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
     .replace(/[^a-z0-9]/g, "");
 
-  // Chỉ áp dụng cho địa chỉ TP.HCM; tránh đổi nhầm Quận 2/9 ở tỉnh khác.
-  const allText = normalize(parts.join(" "));
+  // Xét cả kết quả chuẩn hóa và địa chỉ nguồn: AI có thể bỏ mất tỉnh hoặc
+  // bỏ Quận 2/9 trong kết quả nhưng địa chỉ gốc vẫn xác định rõ TP.HCM.
+  const allText = normalize(parts.join(" ") + " " + String(sourceText || ""));
   const isHcm = /hochiminh|tphcm|hcm|saigon|thuduc/.test(allText);
   if (!isHcm) return region;
 
@@ -1345,6 +1346,9 @@ async function runFill(tabId, options = {}) {
   // phát hiện & khôi phục các trường tiền bị thiếu số 0 (nhân 1000).
   normalizeMoneyFields(extracted);
 
+  // Giữ địa giới gốc để phục hồi TP Thủ Đức nếu DeepSeek/Gemini làm rơi Quận 2/9.
+  const legacyDistrictSourceRegion = String(extracted.addressRegion || "");
+
   // Chuẩn hóa địa chỉ: THỬ JS TRƯỚC; nếu thiếu/không rõ địa giới thì dùng DeepSeek.
   // Gemini chỉ là phương án dự phòng ở content.js khi không tìm/chọn được địa giới
   // hoặc placeholder sau khi chọn không đúng số cấp.
@@ -1414,6 +1418,17 @@ async function runFill(tabId, options = {}) {
     } catch (geminiError) {
       blog("Gemini fallback chuẩn hóa địa chỉ thất bại; giữ nguyên địa chỉ gốc:", geminiError?.message || geminiError);
     }
+  }
+
+  // Chuẩn hóa cuối cùng SAU DeepSeek/Gemini để mọi nguồn dữ liệu đều đổi
+  // Quận 2/9 cũ thành Thành Phố Thủ Đức trước khi gửi sang content.js.
+  const regionBeforeLegacyFix = String(extracted.addressRegion || "");
+  extracted.addressRegion = removeObsoleteHcmDistricts(
+    regionBeforeLegacyFix,
+    legacyDistrictSourceRegion
+  );
+  if (extracted.addressRegion !== regionBeforeLegacyFix) {
+    blog(`Chuẩn hóa cuối addressRegion (sau AI): "${regionBeforeLegacyFix}" -> "${extracted.addressRegion}"`);
   }
 
   // Chỉ đổi Quy Nhơn -> Qui Nhơn trong địa chỉ hành chính 3 cấp; bản 2 cấp giữ Quy Nhơn.
@@ -1949,18 +1964,30 @@ async function testAddressWithGemini(rawMessage, conversationUrl = "https://gemi
   if (message.length > 4000) throw new Error("Nội dung gửi Gemini quá dài (tối đa 4.000 ký tự).");
 
   const run = _geminiRequestQueue.then(async () => {
-    const { tab, targetUrl, contextInitialized } = await getReusableGeminiTab(conversationUrl);
+    const { tab, targetUrl } = await getReusableGeminiTab(conversationUrl);
     return await runWithGeminiTabFocused(tab, async () => {
-      if (!contextInitialized) {
-        blog("Khởi tạo context Gemini trên tab dùng chung:", tab.id);
-        await sendGeminiMessage(tab.id, GEMINI_ADDRESS_CONTEXT_PROMPT);
-        await chrome.storage.session.set({
-          geminiTabId: tab.id,
-          geminiContextUrl: targetUrl.href,
-          geminiContextInitialized: true
-        });
-      }
-      blog("Tái sử dụng tab Gemini:", tab.id);
+      // Bắt buộc reload sau khi active: tab Gemini để lâu có thể trắng/treo DOM.
+      blog("Gemini: tab đã active; reload trang để khôi phục giao diện trước khi gửi prompt.", tab.id);
+      await chrome.tabs.reload(tab.id);
+      const reloaded = await waitTabComplete(tab.id, 45000);
+      if (!reloaded) throw new Error("Gemini reload quá 45 giây; không gửi prompt khi trang chưa tải xong.");
+      await new Promise(resolve => setTimeout(resolve, 2500));
+      await chrome.storage.session.set({
+        geminiTabId: tab.id,
+        geminiContextUrl: targetUrl.href,
+        geminiContextInitialized: false
+      });
+
+      // Reload làm mất trạng thái context ở phía trang; khởi tạo lại chỉ dẫn trước
+      // khi gửi địa chỉ thực tế, nhưng vẫn giữ nguyên conversation URL đã cấu hình.
+      blog("Khởi tạo lại context Gemini sau reload:", tab.id);
+      await sendGeminiMessage(tab.id, GEMINI_ADDRESS_CONTEXT_PROMPT);
+      await chrome.storage.session.set({
+        geminiTabId: tab.id,
+        geminiContextUrl: targetUrl.href,
+        geminiContextInitialized: true
+      });
+      blog("Gemini: gửi yêu cầu chuẩn hóa trên trang vừa reload.", tab.id);
       return await sendGeminiMessage(tab.id, message);
     });
   });
