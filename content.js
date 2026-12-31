@@ -1491,21 +1491,40 @@ async function selectPreferredCarrier() {
       return true;
     }
 
-    log(`Ưu tiên HVC: click vào ô <td> chứa "${match.text}" lần ${attempt}/3 theo cấu hình "${preferred}".`);
-    const clicked = await realClick(match.cell || match.label || match.radio);
-    if (!clicked) {
-      log("Ưu tiên HVC: debugger click không xác nhận thành công.");
-      await sleep(500);
-      continue;
+    // Cách ưu tiên: click trực tiếp ô <td> chứa hãng vận chuyển.
+    log(`Ưu tiên HVC: thử cách mới — click vào ô <td> chứa "${match.text}" lần ${attempt}/3 theo cấu hình "${preferred}".`);
+    const cellClicked = await realClick(match.cell || match.label || match.radio);
+    if (!cellClicked) {
+      log("Ưu tiên HVC: debugger không xác nhận click <td>; sẽ thử cách click cũ.");
     }
 
-    // Đợi Angular/Nhanh.vn render lại bảng; sau đó tìm radio mới theo label.
+    // Chờ Nhanh.vn cập nhật trạng thái radio sau click <td>.
     await sleep(500);
     await waitForCarrier(10000, 900);
-    const verifiedMatches = getLiveMatches();
+    let verifiedMatches = getLiveMatches();
     if (verifiedMatches.length === 1 && verifiedMatches[0].radio.checked) {
-      log(`Ưu tiên HVC: đã chọn và xác minh radio mới sau render "${verifiedMatches[0].text}".`);
+      log(`Ưu tiên HVC: click <td> thành công, đã xác minh radio "${verifiedMatches[0].text}".`);
       return true;
+    }
+
+    // Fallback tương thích form/phiên bản Nhanh.vn cũ: click label liên kết radio.
+    // Lấy lại DOM mới vì bảng có thể đã được Angular render lại sau lần click đầu.
+    log("Ưu tiên HVC: click <td> chưa chọn được; fallback cách cũ — click label/radio.");
+    const fallbackMatches = getLiveMatches();
+    if (fallbackMatches.length === 1) {
+      const fallback = fallbackMatches[0];
+      const fallbackTarget = fallback.label || fallback.radio;
+      const fallbackClicked = await realClick(fallbackTarget);
+      log(`Ưu tiên HVC: fallback click ${fallback.label ? "label" : "radio"} ${fallbackClicked ? "đã gửi" : "không gửi được"}.`);
+      await sleep(500);
+      await waitForCarrier(10000, 900);
+      verifiedMatches = getLiveMatches();
+      if (verifiedMatches.length === 1 && verifiedMatches[0].radio.checked) {
+        log(`Ưu tiên HVC: fallback cách cũ thành công, đã xác minh radio "${verifiedMatches[0].text}".`);
+        return true;
+      }
+    } else {
+      log(`Ưu tiên HVC: sau click <td>, DOM thay đổi; fallback tìm thấy ${fallbackMatches.length} mục khớp, không click mù.`);
     }
 
     const afterRenderOptions = Array.from(document.querySelectorAll('input[type="radio"][name="carrierFee1"]')).map((radio) => {
