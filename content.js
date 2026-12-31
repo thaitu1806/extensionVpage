@@ -1442,7 +1442,7 @@ async function waitForCarrier(timeout = 20000, stableMs = 1800) {
 
 // Tìm lại radio + label theo nội dung ở mỗi lần thao tác.
 // Không lưu ID/DOM node qua các lần render vì Nhanh.vn có thể thay toàn bộ bảng.
-async function selectPreferredCarrier() {
+async function selectPreferredCarrier(options = {}) {
   const cfg = await chrome.storage.local.get({ preferredCarrier: "" });
   const preferred = String(cfg.preferredCarrier || "").trim();
   if (!preferred) {
@@ -1479,17 +1479,23 @@ async function selectPreferredCarrier() {
     return exact.length ? exact : candidates.filter((item) => item.normalized.includes(wanted));
   };
 
-  // Poll liên tục tối đa 10 giây: hãng có trong cấu hình vừa xuất hiện
-  // là thao tác ngay, không chờ đủ thời gian cố định.
+  // Lần chọn đầu: poll tối đa 10 giây và click ngay khi cấu hình xuất hiện.
+  // Lần xác minh sau cập nhật phí: không được bỏ qua nếu hãng đã chọn biến mất.
+  const allowMissingSkip = options.allowMissingSkip !== false;
+  const waitTimeout = allowMissingSkip ? 10000 : 1500;
   const waitStarted = Date.now();
   let matches = getLiveMatches();
-  while (matches.length !== 1 && Date.now() - waitStarted < 10000) {
+  while (matches.length !== 1 && Date.now() - waitStarted < waitTimeout) {
     await sleep(250);
     matches = getLiveMatches();
   }
   if (matches.length !== 1) {
-    log(`Ưu tiên HVC: không thấy duy nhất hãng "${preferred}" sau 10 giây; bỏ qua chọn HVC ưu tiên, giữ lựa chọn hiện tại của Nhanh.vn.`);
-    return true;
+    if (allowMissingSkip) {
+      log(`Ưu tiên HVC: không thấy duy nhất hãng "${preferred}" sau 10 giây; bỏ qua chọn HVC ưu tiên, giữ lựa chọn hiện tại của Nhanh.vn.`);
+      return true;
+    }
+    log(`Ưu tiên HVC: hãng "${preferred}" không còn xuất hiện khi xác minh lại sau cập nhật phí.`);
+    return false;
   }
 
   for (let attempt = 1; attempt <= 3; attempt++) {
@@ -1647,7 +1653,7 @@ async function setShippingFeeWithRetry(target) {
   }
   // Kiểm tra lại trạng thái radio sau khi API/render hoàn tất.
   if (window.__dsPreferredCarrierApplied) {
-    const stillSelected = await selectPreferredCarrier();
+    const stillSelected = await selectPreferredCarrier({ allowMissingSkip: false });
     if (!stillSelected) {
       log("CHẶN LƯU ĐƠN: HVC ưu tiên đã áp dụng nhưng bị Nhanh.vn bỏ chọn sau khi cập nhật phí.");
       return false;
