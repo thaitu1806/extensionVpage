@@ -1439,20 +1439,21 @@ async function selectPreferredCarrier() {
   const getLiveMatches = () => {
     const radios = Array.from(document.querySelectorAll('input[type="radio"][name="carrierFee1"]'));
     const candidates = radios.map((radio) => {
+      const cell = radio.closest("td");
       const row = radio.closest("tr");
-      // Ưu tiên label liên kết bằng for/id; nếu Angular render label khác scope,
-      // tìm lại ngay trong chính dòng <tr> chứa radio.
+      // Tên hãng/dịch vụ SPX nằm trong cùng ô <td>; dùng chính ô này
+      // làm vùng nhận click vì click label/radio không kích hoạt handler của Nhanh.vn.
       const label = (radio.id
         ? document.querySelector(`label[for="${CSS.escape(radio.id)}"]`)
-        : null) || row?.querySelector("label");
+        : null) || cell?.querySelector("label") || row?.querySelector("label");
       const labelText = textOf(label);
-      // Một số phiên bản Nhanh.vn render span tên dịch vụ (SPX-...) riêng
-      // trong label hoặc td; lấy thêm toàn bộ dòng để không mất phần span.
+      const cellText = textOf(cell);
       const rowText = textOf(row);
-      const searchableText = [labelText, rowText].filter(Boolean).join(" ");
+      const searchableText = [labelText, cellText, rowText].filter(Boolean).join(" ");
       return {
-        radio, label: label || radio, text: labelText || rowText,
-        normalized: normalize(searchableText), rowText
+        radio, cell, label: label || cell || radio,
+        text: labelText || cellText || rowText,
+        normalized: normalize(searchableText), cellText, rowText
       };
     }).filter((item) => item.normalized);
 
@@ -1473,6 +1474,8 @@ async function selectPreferredCarrier() {
           value: String(radio.value || ""),
           id: String(radio.id || ""),
           label: textOf(label),
+          cell: textOf(radio.closest("td")),
+          cellHTML: radio.closest("td")?.outerHTML?.slice(0, 1200) || "",
           row: textOf(row),
           rowHTML: row?.outerHTML?.slice(0, 1200) || ""
         };
@@ -1488,8 +1491,8 @@ async function selectPreferredCarrier() {
       return true;
     }
 
-    log(`Ưu tiên HVC: click chọn "${match.text}" lần ${attempt}/3 theo cấu hình "${preferred}".`);
-    const clicked = await realClick(match.label || match.radio);
+    log(`Ưu tiên HVC: click vào ô <td> chứa "${match.text}" lần ${attempt}/3 theo cấu hình "${preferred}".`);
+    const clicked = await realClick(match.cell || match.label || match.radio);
     if (!clicked) {
       log("Ưu tiên HVC: debugger click không xác nhận thành công.");
       await sleep(500);
