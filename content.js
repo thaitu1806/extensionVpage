@@ -954,11 +954,26 @@ async function fillForm(data) {
   } else {
     log(`[FILL_RUN ${fillRunId}] Chiết khấu bằng 0 hoặc không có dữ liệu; bỏ qua nhập chiết khấu.`);
   }
-  log(`[FILL_RUN ${fillRunId}] KẾT THÚC khối xử lý chiết khấu; chuyển sang chờ form cập nhật hãng vận chuyển.`);
+  log(`[FILL_RUN ${fillRunId}] KẾT THÚC khối xử lý chiết khấu; chuẩn bị out-focus ô chiết khấu.`);
 
-  // Chờ 4 giây để form nhận/commit chiết khấu trước khi thay đổi phí ship.
-  log("Webhook: chờ 4 giây sau khi nhập chiết khấu trước khi nhập phí ship...");
-  await sleep(4000);
+  // Nhanh.vn chỉ bắt đầu tải/cập nhật hãng vận chuyển sau khi ô Chiết khấu mất focus.
+  // Phát change + blur/focusout trước, rồi mới chờ đúng 2 giây cho API/render.
+  if (discount > 0) {
+    const discountInputToBlur = findDiscountInput();
+    if (discountInputToBlur) {
+      discountInputToBlur.dispatchEvent(new Event("change", { bubbles: true }));
+      discountInputToBlur.blur();
+      discountInputToBlur.dispatchEvent(new FocusEvent("focusout", {
+        bubbles: true,
+        relatedTarget: null
+      }));
+      log(`[FILL_RUN ${fillRunId}] Đã out-focus ô Chiết khấu; value="${discountInputToBlur.value}".`);
+    } else {
+      log(`[FILL_RUN ${fillRunId}] Không tìm thấy ô Chiết khấu để out-focus; tiếp tục chờ form cập nhật.`);
+    }
+  }
+  log("Chờ 2 giây SAU KHI out-focus ô Chiết khấu để Nhanh.vn tải hãng vận chuyển...");
+  await sleep(2000);
 
   // 3) Phí ship: CHỈ set sau khi hãng vận chuyển (carrier) đã load.
   if (data.shippingFee !== undefined && data.shippingFee !== null && data.shippingFee !== "") {
@@ -1599,10 +1614,8 @@ async function setShippingFeeWithRetry(target) {
     log("CHẶN LƯU ĐƠN: phí ship mặc định chưa ổn định.");
     return false;
   }
-  // Chờ thêm 2 giây sau khi Nhanh.vn commit chiết khấu và phí mặc định,
-  // tránh click đúng lúc Angular đang cập nhật lại danh sách hãng vận chuyển.
-  log("Chờ bổ sung 2 giây sau khi parse/commit chiết khấu trước khi click HVC ưu tiên...");
-  await sleep(2000);
+  // Không chờ thêm ở đây: khoảng chờ 2 giây đã được đặt ngay sau thao tác
+  // out-focus ô Chiết khấu, là thời điểm Nhanh.vn bắt đầu cập nhật hãng vận chuyển.
   const preferredCarrierSelected = await selectPreferredCarrier();
   if (String((await chrome.storage.local.get({ preferredCarrier: "" })).preferredCarrier || "").trim()
       && !preferredCarrierSelected) {
